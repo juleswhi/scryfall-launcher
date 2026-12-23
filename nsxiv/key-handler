@@ -1,0 +1,15 @@
+#!/bin/sh
+# nsxiv key-handler for scryfall-launcher. Install with:
+#   mkdir -p ~/.config/nsxiv/exec
+#   ln -s "$PWD/nsxiv/key-handler" ~/.config/nsxiv/exec/key-handler
+#
+# In nsxiv, press Ctrl-x then a key:
+#   b  add the current card (or all marked cards in thumbnail mode) to the
+#      buy list ($SCRYFALL_BUY_LIST, default
+#      ~/.local/share/scryfall-launcher/buy-list.txt)
+#   d  remove the current (or marked) card(s) from the buy list
+
+case "$1" in
+b) exec "${SCRYFALL_LAUNCHER:-scryfall-launcher}" --add-to-buy-list ;;
+d) exec "${SCRYFALL_LAUNCHER:-scryfall-launcher}" --remove-from-buy-list ;;
+esac
