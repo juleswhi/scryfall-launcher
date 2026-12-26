@@ -973,6 +973,7 @@ fn draw_tile(
         card: card_ref.clone(),
         decks: decks.as_deref(),
         current_deck: None,
+        commanders: 0,
         in_buy_list: false,
     };
     let mut cards = page.cards.lock().unwrap();

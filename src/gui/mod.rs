@@ -91,6 +91,34 @@ struct CardView {
     removed: bool,
 }
 
+impl CardView {
+    /// A card's view, with its images still to load.
+    fn of(card: &Card) -> CardView {
+        let faces = card.image_urls().len();
+        CardView {
+            card: Arc::new(card.clone()),
+            name: card.name.clone(),
+            scryfall_id: card.id.clone(),
+            type_line: card.type_line.clone(),
+            prices: card.prices.clone(),
+            url: buylist::clean_url(&card.scryfall_uri),
+            faces: (0..faces.max(1))
+                .map(|_| {
+                    if faces == 0 {
+                        Face::Failed
+                    } else {
+                        Face::Loading
+                    }
+                })
+                .collect(),
+            face: 0,
+            caption: None,
+            deck: None,
+            removed: false,
+        }
+    }
+}
+
 enum Status {
     Idle,
     Loading,
@@ -266,6 +294,12 @@ enum Login {
 #[derive(Clone)]
 enum Choice {
     SetQuantity(u32),
+    /// Make the card in view a commander of its deck (`replace`: instead of
+    /// the current ones), or with `make` false, stop it being one.
+    SetCommander {
+        make: bool,
+        replace: bool,
+    },
     AddToDeck(DeckRef),
     /// Take one copy out of a deck (`gr` outside a deck).
     RemoveFromDeck(DeckRef),
@@ -325,6 +359,9 @@ struct App {
     account: Arc<Mutex<Option<Arc<Account>>>>,
     login: Arc<Mutex<Login>>,
     decks: Arc<Mutex<DeckList>>,
+    /// A deck whose sections changed (a new commander), to reload once it's
+    /// in view.
+    deck_changed: Arc<Mutex<Option<u64>>>,
 
     settings_open: bool,
     form_username: String,
@@ -470,6 +507,7 @@ pub fn run(runtime: Handle, query: String) -> Result<()> {
                 toasts: Toasts::default(),
                 pages: Vec::new(),
                 new_deck: None,
+                deck_changed: Arc::default(),
                 welcome: first_run,
                 help_open: false,
                 query_seen: String::new(),
@@ -771,6 +809,23 @@ impl App {
         ui.add_space(8.0);
     }
 
+    /// Reload the deck in view if its sections changed (a card moved in or
+    /// out of Commander), keeping its section filter.
+    fn reload_changed_deck(&mut self, ctx: &egui::Context) {
+        let View::Deck { id, name } = self.view.clone() else {
+            return;
+        };
+        let mut changed = self.deck_changed.lock().unwrap();
+        if *changed != Some(id) {
+            return;
+        }
+        *changed = None;
+        drop(changed);
+        let filter = self.deck_filter.clone();
+        self.open_deck(ctx, &DeckSummary::new(id, &name));
+        self.deck_filter = filter;
+    }
+
     fn open_deck(&mut self, ctx: &egui::Context, deck: &DeckSummary) {
         self.remember_quick_deck(ctx, &DeckRef::of(deck));
         self.deck_filter = None;
@@ -938,6 +993,40 @@ impl App {
                     }
                 });
             }
+            Choice::SetCommander { make, replace } => {
+                let Some(account) = self.current_account() else {
+                    toasts.error(ctx, "Log in to Archidekt from Settings to edit decks");
+                    return;
+                };
+                let (Some((id, deck_name)), Some(entry)) = (deck_in_view, entry) else {
+                    return;
+                };
+                let (changed, ctx) = (self.deck_changed.clone(), ctx.clone());
+                self.runtime.spawn(async move {
+                    match account.set_commander(id, &entry, make, replace).await {
+                        Ok(()) => {
+                            *changed.lock().unwrap() = Some(id);
+                            toasts.show(
+                                &ctx,
+                                match (make, replace) {
+                                    (true, true) => {
+                                        format!("{name} is now {deck_name}'s commander")
+                                    }
+                                    (true, false) => {
+                                        format!("{name} is now a commander of {deck_name}")
+                                    }
+                                    (false, _) => format!("{name} is no longer a commander"),
+                                },
+                            );
+                        }
+                        Err(e) => toasts.error(
+                            &ctx,
+                            format!("couldn't change {deck_name}'s commander: {e}"),
+                        ),
+                    }
+                    ctx.request_repaint();
+                });
+            }
             Choice::SetQuantity(quantity) => {
                 let Some(account) = self.current_account() else {
                     toasts.error(ctx, "Log in to Archidekt from Settings to edit decks");
@@ -981,7 +1070,16 @@ impl App {
     fn entries_for(&self, card: &CardRef) -> Option<Vec<Entry>> {
         let decks = self.editable_decks();
         let (deck, in_buy_list) = self.list_context(card);
-        card.with(|c| menu_entries(c, decks.as_deref(), deck.map(|d| d.0), in_buy_list))
+        let commanders = self.deck_commanders();
+        card.with(|c| {
+            menu_entries(
+                c,
+                decks.as_deref(),
+                deck.map(|d| d.0),
+                commanders,
+                in_buy_list,
+            )
+        })
     }
 
     /// The view the results list belongs to: the current view, or the one
@@ -1020,6 +1118,11 @@ impl App {
     }
 
     /// The deck list, if logged in (so the decks can be edited).
+    /// How many commanders the deck in the results list has.
+    fn deck_commanders(&self) -> usize {
+        commanders_in(&self.results.lock().unwrap().cards)
+    }
+
     fn editable_decks(&self) -> Option<Vec<DeckSummary>> {
         match (&*self.decks.lock().unwrap(), self.current_account()) {
             (DeckList::Loaded(list), Some(_)) => Some(list.clone()),
@@ -1453,6 +1556,7 @@ impl App {
     fn results_grid(&mut self, ui: &mut egui::Ui) {
         let decks = self.editable_decks();
         let current_deck = self.current_deck();
+        let commanders = self.deck_commanders();
         let in_buy_list = self.view == View::BuyList;
         let shown = self.shown();
         let results = self.results.clone();
@@ -1553,6 +1657,7 @@ impl App {
                             card: card_ref.clone(),
                             decks: decks.as_deref(),
                             current_deck,
+                            commanders,
                             in_buy_list,
                         };
                         let badges = if in_buy_list {
@@ -1874,6 +1979,8 @@ struct TileMenu<'a> {
     decks: Option<&'a [DeckSummary]>,
     /// The deck being viewed, if any.
     current_deck: Option<u64>,
+    /// How many commanders that deck has.
+    commanders: usize,
     /// Whether the buy list is being viewed.
     in_buy_list: bool,
 }
@@ -1941,7 +2048,13 @@ fn card_tile(
         let response = response.on_hover_text(hover);
         clicked = response.clicked();
         response.context_menu(|ui| {
-            let entries = menu_entries(card, menu.decks, menu.current_deck, menu.in_buy_list);
+            let entries = menu_entries(
+                card,
+                menu.decks,
+                menu.current_deck,
+                menu.commanders,
+                menu.in_buy_list,
+            );
             if let Some(choice) = card_menu(ui, &entries) {
                 action = Some(CardAction {
                     card: menu.card.clone(),
@@ -1987,6 +2100,7 @@ fn menu_entries(
     card: &CardView,
     decks: Option<&[DeckSummary]>,
     current_deck: Option<u64>,
+    commanders: usize,
     in_buy_list: bool,
 ) -> Vec<Entry> {
     let mut entries = Vec::new();
@@ -2010,6 +2124,16 @@ fn menu_entries(
                 "Remove from deck",
                 EntryKind::Choice(Choice::SetQuantity(0)),
             ));
+            let commander =
+                |make, replace| EntryKind::Choice(Choice::SetCommander { make, replace });
+            if deck.section == COMMANDER {
+                entries.push(entry("Remove as commander", commander(false, false)));
+            } else if deck.counts && card.card.can_be_commander() {
+                entries.push(entry("Make commander", commander(true, commanders > 0)));
+                if commanders > 0 {
+                    entries.push(entry("Add as second commander", commander(true, false)));
+                }
+            }
         } else {
             entries.push(entry("Log in from Settings to edit decks", EntryKind::Note));
         }
@@ -2051,6 +2175,17 @@ fn menu_entries(
         EntryKind::Choice(Choice::OpenScryfall),
     ));
     entries
+}
+
+/// The section commanders are listed in (see `archidekt::Section`).
+const COMMANDER: &str = "Commander";
+
+/// How many cards in a deck's list are its commanders.
+fn commanders_in(cards: &[CardView]) -> usize {
+    cards
+        .iter()
+        .filter(|c| !c.removed && c.deck.as_ref().is_some_and(|d| d.section == COMMANDER))
+        .count()
 }
 
 /// The right-click menu. Returns the choice made, if any.
@@ -2234,6 +2369,7 @@ impl eframe::App for App {
         if self.view != View::Card && !self.pages.is_empty() {
             self.pages.clear();
         }
+        self.reload_changed_deck(&ctx);
         self.targets.clear();
         self.card_rects.clear();
         if self.welcome {
@@ -2347,28 +2483,7 @@ impl Loader {
 
     /// Add a card to the results, returning its index.
     fn push(&self, card: &Card, customise: impl FnOnce(&mut CardView)) -> usize {
-        let faces = card.image_urls().len();
-        let mut view = CardView {
-            card: Arc::new(card.clone()),
-            name: card.name.clone(),
-            scryfall_id: card.id.clone(),
-            type_line: card.type_line.clone(),
-            prices: card.prices.clone(),
-            url: buylist::clean_url(&card.scryfall_uri),
-            faces: (0..faces.max(1))
-                .map(|_| {
-                    if faces == 0 {
-                        Face::Failed
-                    } else {
-                        Face::Loading
-                    }
-                })
-                .collect(),
-            face: 0,
-            caption: None,
-            deck: None,
-            removed: false,
-        };
+        let mut view = CardView::of(card);
         customise(&mut view);
         let mut results = self.results.lock().unwrap();
         results.cards.push(view);
@@ -2541,4 +2656,79 @@ fn texture(
     let size = [image.width() as usize, image.height() as usize];
     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, image.as_raw());
     Ok(ctx.load_texture(path.to_string_lossy(), pixels, egui::TextureOptions::LINEAR))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A card in a deck's section.
+    fn in_deck(name: &str, type_line: &str, section: &str) -> CardView {
+        let card: Card = serde_json::from_value(
+            serde_json::json!({"id": name, "name": name, "type_line": type_line}),
+        )
+        .unwrap();
+        let mut view = CardView::of(&card);
+        view.deck = Some(InDeck {
+            entry: EntryRef::sample(),
+            quantity: 1,
+            section: section.to_owned(),
+            counts: true,
+        });
+        view
+    }
+
+    fn labels(card: &CardView, commanders: usize) -> Vec<String> {
+        let decks = [DeckSummary::new(7, "Birds")];
+        menu_entries(card, Some(&decks), Some(7), commanders, false)
+            .into_iter()
+            .map(|e| e.label)
+            .collect()
+    }
+
+    #[test]
+    fn commander_menu_entries() {
+        let kykar = in_deck("Kykar", "Legendary Creature — Bird Wizard", "Creature");
+        let commander = |labels: Vec<String>| -> Vec<String> {
+            labels
+                .into_iter()
+                .filter(|l| l.contains("commander"))
+                .collect()
+        };
+        // No commander yet.
+        assert_eq!(commander(labels(&kykar, 0)), ["Make commander"]);
+        // Replace the commander, or join it as a partner.
+        assert_eq!(
+            commander(labels(&kykar, 1)),
+            ["Make commander", "Add as second commander"]
+        );
+        // Already the commander.
+        let current = in_deck("Kykar", "Legendary Creature — Bird Wizard", COMMANDER);
+        assert_eq!(commander(labels(&current, 1)), ["Remove as commander"]);
+        // Not a card that can be a commander.
+        let bolt = in_deck("Bolt", "Instant", "Instant");
+        assert!(commander(labels(&bolt, 0)).is_empty());
+        // In the sideboard.
+        let mut sideboard = in_deck("Kykar", "Legendary Creature — Bird Wizard", "Sideboard");
+        sideboard.deck.as_mut().unwrap().counts = false;
+        assert!(commander(labels(&sideboard, 0)).is_empty());
+        // Logged out: no edits at all.
+        assert!(
+            !menu_entries(&kykar, None, Some(7), 0, false)
+                .iter()
+                .any(|e| e.label.contains("commander"))
+        );
+    }
+
+    #[test]
+    fn counts_commanders() {
+        let mut cards = vec![
+            in_deck("Tymna", "Legendary Creature — Human Cleric", COMMANDER),
+            in_deck("Thrasios", "Legendary Creature — Merfolk Wizard", COMMANDER),
+            in_deck("Sol Ring", "Artifact", "Artifact"),
+        ];
+        assert_eq!(commanders_in(&cards), 2);
+        cards[1].removed = true;
+        assert_eq!(commanders_in(&cards), 1);
+    }
 }

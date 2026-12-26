@@ -189,6 +189,11 @@ Set your account in Settings:
   you edit them from the cards' menus: *Add to deck* on search results, and
   *Add one* / *Remove one* / *Remove from deck* in a deck. Adding a printing
   that's already in the deck bumps its quantity; new cards go in uncategorised.
+  A card that can be a commander also offers *Make commander*, which moves it
+  into the deck's Commander section, replacing the current commander. When the
+  deck already has one, *Add as second commander* is offered too, for partners
+  and backgrounds. A commander offers *Remove as commander*, which puts it back
+  in its other categories, or under its card type.
 
 Logged in, the deck list has a **New deck** button: give the deck a name, pick
 a format (Commander, Standard, Pioneer, Modern, Legacy, Vintage, Pauper, Brawl

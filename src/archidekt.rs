@@ -186,6 +186,9 @@ struct DeckCardInfo {
 struct OracleCard {
     #[serde(default)]
     name: String,
+    /// e.g. ["Artifact", "Creature"].
+    #[serde(default)]
+    types: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -252,6 +255,18 @@ impl Deck {
             .filter(counted)
             .find(|dc| dc.card.uid == scryfall_id)
             .or_else(|| self.cards.iter().filter(counted).find(same_name))
+    }
+
+    /// The deck's commander category: the one Archidekt marks as premier.
+    fn commander_category(&self) -> &str {
+        self.categories
+            .iter()
+            .find(|c| c.is_premier)
+            .map_or("Commander", |c| c.name.as_str())
+    }
+
+    fn cards_in_deck(&self) -> impl Iterator<Item = &DeckCard> {
+        self.cards.iter().filter(|dc| dc.deleted_at.is_none())
     }
 
     async fn fetch(client: &Client, account: Option<&Account>, id: u64) -> Result<Deck> {
@@ -381,6 +396,21 @@ pub struct EntryRef {
 }
 
 impl EntryRef {
+    /// An entry for tests elsewhere.
+    #[cfg(test)]
+    pub fn sample() -> Self {
+        EntryRef {
+            relation_id: 1,
+            card_id: 1,
+            categories: Vec::new(),
+            modifier: normal(),
+            label: None,
+            companion: false,
+            flipped_default: false,
+            custom_cmc: None,
+        }
+    }
+
     fn new(dc: &DeckCard) -> Self {
         EntryRef {
             relation_id: dc.id,
@@ -658,8 +688,62 @@ impl Account {
         Ok(Some(left))
     }
 
+    /// Make a deck entry the deck's commander, or stop it being one. Making
+    /// one with `replace` first demotes any other commanders; without it the
+    /// card joins them (for partners and backgrounds).
+    pub async fn set_commander(
+        &self,
+        deck_id: u64,
+        entry: &EntryRef,
+        make: bool,
+        replace: bool,
+    ) -> Result<()> {
+        // Read the deck now, so edits made elsewhere aren't undone.
+        let deck = Deck::fetch(&self.client, Some(self), deck_id).await?;
+        let premier = deck.commander_category().to_owned();
+        let is_commander = |dc: &DeckCard| dc.categories.iter().flatten().any(|c| *c == premier);
+        let this = deck
+            .cards_in_deck()
+            .find(|dc| dc.id == entry.relation_id)
+            .ok_or("the card is no longer in the deck")?;
+        if make {
+            if replace {
+                for other in deck
+                    .cards_in_deck()
+                    .filter(|dc| dc.id != this.id && is_commander(dc))
+                {
+                    let categories = demoted(other, &premier, &deck);
+                    self.modify_entry(deck_id, &EntryRef::new(other), &categories, other.quantity)
+                        .await?;
+                }
+            }
+            if !is_commander(this) {
+                self.modify_entry(deck_id, &EntryRef::new(this), &[premier], this.quantity)
+                    .await?;
+            }
+        } else if is_commander(this) {
+            let categories = demoted(this, &premier, &deck);
+            self.modify_entry(deck_id, &EntryRef::new(this), &categories, this.quantity)
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Set how many copies of a deck entry there are; 0 removes it.
     pub async fn set_quantity(&self, deck_id: u64, entry: &EntryRef, quantity: u32) -> Result<()> {
+        self.modify_entry(deck_id, entry, &entry.categories, quantity)
+            .await
+    }
+
+    /// Change an entry's categories and quantity (0 removes it), keeping the
+    /// rest as it is.
+    async fn modify_entry(
+        &self,
+        deck_id: u64,
+        entry: &EntryRef,
+        categories: &[String],
+        quantity: u32,
+    ) -> Result<()> {
         let modifications = Modifications {
             quantity: quantity.max(1),
             modifier: &entry.modifier,
@@ -674,7 +758,7 @@ impl Account {
                 action: if quantity == 0 { "remove" } else { "modify" },
                 cardid: entry.card_id,
                 custom_card_id: None,
-                categories: &entry.categories,
+                categories,
                 patch_id: patch_id(),
                 modifications,
                 deck_relation_id: Some(entry.relation_id),
@@ -716,6 +800,34 @@ impl Account {
             .map(|c| c.id)
             .ok_or_else(|| "Archidekt doesn't have this printing".into())
     }
+}
+
+/// A commander's categories once it stops being one: its others, or failing
+/// those, its type's (as Archidekt files new cards), if the deck has that
+/// category.
+fn demoted(card: &DeckCard, premier: &str, deck: &Deck) -> Vec<String> {
+    let rest: Vec<String> = card
+        .categories
+        .iter()
+        .flatten()
+        .filter(|c| *c != premier)
+        .cloned()
+        .collect();
+    if !rest.is_empty() {
+        return rest;
+    }
+    let types = card
+        .card
+        .oracle
+        .as_ref()
+        .map(|o| o.types.as_slice())
+        .unwrap_or_default();
+    TYPE_PRECEDENCE
+        .iter()
+        .find(|t| types.iter().any(|ty| ty == *t))
+        .filter(|t| deck.categories.iter().any(|c| c.name == **t))
+        .map(|t| vec![t.to_string()])
+        .unwrap_or_default()
 }
 
 const DEFAULT_LABEL: &str = ",#656565";
@@ -799,6 +911,38 @@ mod tests {
             serde_json::to_value(&body).unwrap(),
             serde_json::json!({"name": "Test", "deckFormat": 3, "private": true, "description": ""})
         );
+    }
+
+    #[test]
+    fn commanders_return_to_their_categories() {
+        let deck: Deck = serde_json::from_value(serde_json::json!({
+            "name": "Test",
+            "categories": [
+                {"name": "Commander", "isPremier": true, "includedInDeck": true},
+                {"name": "Creature", "isPremier": false, "includedInDeck": true},
+                {"name": "Ramp", "isPremier": false, "includedInDeck": true},
+            ],
+            "cards": [
+                {"id": 1, "quantity": 1, "categories": ["Commander"],
+                 "card": {"id": 10, "uid": "a", "oracleCard": {"name": "Kykar", "types": ["Creature"]}}},
+                {"id": 2, "quantity": 1, "categories": ["Commander", "Ramp"],
+                 "card": {"id": 11, "uid": "b", "oracleCard": {"name": "Golos", "types": ["Artifact", "Creature"]}}},
+                {"id": 3, "quantity": 1, "categories": ["Commander"],
+                 "card": {"id": 12, "uid": "c", "oracleCard": {"name": "Background", "types": ["Enchantment"]}}},
+                {"id": 4, "quantity": 1, "categories": ["Commander"], "deletedAt": "2026-01-01",
+                 "card": {"id": 13, "uid": "d", "oracleCard": {"name": "Gone", "types": ["Creature"]}}},
+            ],
+        }))
+        .unwrap();
+        assert_eq!(deck.commander_category(), "Commander");
+        assert_eq!(deck.cards_in_deck().count(), 3);
+        let demote = |i: usize| demoted(&deck.cards[i], "Commander", &deck);
+        // To its type's category, if the deck has one.
+        assert_eq!(demote(0), ["Creature"]);
+        // Its other categories, if it has any.
+        assert_eq!(demote(1), ["Ramp"]);
+        // Otherwise uncategorised.
+        assert!(demote(2).is_empty());
     }
 
     #[test]
