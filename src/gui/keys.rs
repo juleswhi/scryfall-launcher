@@ -76,7 +76,7 @@ fn pressed_keys(ctx: &egui::Context) -> Vec<Key> {
 impl App {
     pub(super) fn vim_input(&mut self, ctx: &egui::Context) {
         // Dialogs with text boxes get the keys.
-        if self.settings_open || self.new_deck.is_some() || self.shop.is_some() {
+        if self.settings_open || self.new_deck.is_some() || self.shop.is_some() || self.welcome {
             return;
         }
         let keys = pressed_keys(ctx);

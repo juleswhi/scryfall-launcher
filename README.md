@@ -129,6 +129,11 @@ scryfall-launcher                    # open the window
 scryfall-launcher --gui 't:dragon'   # open it with a search already run
 ```
 
+The first time it runs, a welcome screen walks you through setting up your
+Archidekt account, Manaleak, a search prompt, the theme and Vim mode, all
+optional; press **Get started** (or Enter) to save and begin, and change any of
+it later in Settings.
+
 Opened without a query, the window starts on your Archidekt deck list (once
 your username is set in Settings). Type a Scryfall query in the bar at the
 top; it searches as soon as you pause typing (or press Enter).
@@ -396,7 +401,7 @@ Source layout:
 | Path | What |
 | --- | --- |
 | `src/main.rs` | entry point, Scryfall client, command-line mode |
-| `src/gui/` | the window: grid, card page, shop windows, settings, keys, themes |
+| `src/gui/` | the window: grid, card page, shop windows, settings, welcome, keys, themes |
 | `src/vim.rs` | Vim keys for the search bar and the window |
 | `src/archidekt.rs` | Archidekt decks and editing |
 | `src/edhrec.rs`, `src/combos.rs` | recommendations and combos |

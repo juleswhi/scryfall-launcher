@@ -735,7 +735,12 @@ impl App {
     }
 
     /// Try the login on Manaleak, and save it if it works.
-    fn check_manaleak_login(&mut self, ctx: &egui::Context, email: String, password: String) {
+    pub(super) fn check_manaleak_login(
+        &mut self,
+        ctx: &egui::Context,
+        email: String,
+        password: String,
+    ) {
         *self.manaleak_login.lock().unwrap() = ShopLogin::Checking;
         // Kept in the settings once the check succeeds (`settle_manaleak_login`).
         self.pending_manaleak_email = Some(email.clone());

@@ -60,6 +60,11 @@ fn path() -> Result<PathBuf> {
 }
 
 impl Settings {
+    /// Whether settings have ever been saved (false on the first run).
+    pub fn exist() -> bool {
+        path().is_ok_and(|p| p.exists())
+    }
+
     /// The saved settings, or defaults if there are none yet.
     pub fn load() -> Settings {
         path()

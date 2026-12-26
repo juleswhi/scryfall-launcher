@@ -10,6 +10,7 @@ mod new_deck;
 mod page;
 mod shop;
 mod theme;
+mod welcome;
 
 use super::{
     BASE, Card, DOWNLOAD_CONCURRENCY, IMAGE_HOST, MAX_CARDS, Prices, RATES, Result,
@@ -377,6 +378,8 @@ struct App {
     place_insert_cursor: bool,
     search_id: egui::Id,
     toasts: Toasts,
+    /// The first-run welcome, shown until it's finished or skipped.
+    welcome: bool,
     /// The New deck dialog, while open.
     new_deck: Option<new_deck::NewDeckForm>,
     /// Open card pages, the one showing last (see `View::Card`).
@@ -407,6 +410,7 @@ pub fn run(runtime: Handle, query: String) -> Result<()> {
         Box::new(move |cc| {
             install_font(&cc.egui_ctx);
             warm_up(&runtime, &client, &cache, &cc.egui_ctx);
+            let first_run = !Settings::exist();
             let settings = Settings::load();
             theme::set(&cc.egui_ctx, &settings.theme);
             let query_given = !query.trim().is_empty();
@@ -466,6 +470,7 @@ pub fn run(runtime: Handle, query: String) -> Result<()> {
                 toasts: Toasts::default(),
                 pages: Vec::new(),
                 new_deck: None,
+                welcome: first_run,
                 help_open: false,
                 query_seen: String::new(),
                 query_changed_at: None,
@@ -1648,6 +1653,7 @@ impl App {
 
     fn archidekt_settings(&mut self, ui: &mut egui::Ui) {
         section_title(ui, "Archidekt");
+        let logged_in = self.current_account().is_some();
         egui::Grid::new("archidekt")
             .num_columns(2)
             .spacing([12.0, 8.0])
@@ -1663,7 +1669,11 @@ impl App {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.form_password)
                         .password(true)
-                        .hint_text("saved in your keyring")
+                        .hint_text(if logged_in {
+                            "saved in your keyring"
+                        } else {
+                            "kept in your keyring"
+                        })
                         .desired_width(320.0)
                         .margin(Vec2::new(8.0, 6.0)),
                 );
@@ -2208,6 +2218,7 @@ impl eframe::App for App {
             && !self.help_open
             && self.new_deck.is_none()
             && self.shop.is_none()
+            && !self.welcome
             && ui.input(|i| i.key_pressed(egui::Key::Escape))
         {
             // With Settings open, Esc closes that instead (see `settings_window`).
@@ -2225,6 +2236,12 @@ impl eframe::App for App {
         }
         self.targets.clear();
         self.card_rects.clear();
+        if self.welcome {
+            egui::CentralPanel::default().show(ui, |ui| self.welcome(ui));
+            self.settle_manaleak_login(&ctx);
+            self.toasts.draw(&ctx, 0.0);
+            return;
+        }
         egui::Panel::top("search").show(ui, |ui| self.top_bar(ui));
         if self.settings.vim_mode {
             egui::Panel::bottom("status").show(ui, |ui| self.status_line(ui));
