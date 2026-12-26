@@ -5,6 +5,7 @@ use reqwest::{
 mod archidekt;
 mod buylist;
 mod combos;
+mod desktop;
 mod edhrec;
 mod gui;
 mod madhouse;
@@ -705,6 +706,20 @@ fn usage() -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    let desktop = match env::args().nth(1).as_deref() {
+        Some("--install-desktop") => Some(desktop::install()),
+        Some("--uninstall-desktop") => Some(desktop::uninstall()),
+        _ => None,
+    };
+    if let Some(result) = desktop {
+        return match result {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("error: {e}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let runtime = match tokio::runtime::Runtime::new() {
         Ok(rt) => rt,
         Err(e) => {

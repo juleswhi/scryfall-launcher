@@ -77,20 +77,30 @@ rustup default stable
 
 ## Building and installing
 
-Install from a clone with Cargo. The binary goes to `~/.cargo/bin`, which
-should be on your `PATH`:
+Install from a clone with `make`, which runs `cargo install` (the binary goes
+to `~/.cargo/bin`) and then adds a desktop entry and icon, so **Scryfall
+Launcher** shows up in your app launcher:
 
 ```sh
 git clone https://github.com/juleswhi/scryfall-launcher.git
 cd scryfall-launcher
-cargo install --path . --locked
+make install
 ```
 
-Or straight from GitHub, without a clone:
+Or with Cargo directly, from a clone or straight from GitHub, then add the
+desktop entry yourself (Cargo can't do that step):
 
 ```sh
-cargo install --git https://github.com/juleswhi/scryfall-launcher --locked
+cargo install --path . --locked
+# or: cargo install --git https://github.com/juleswhi/scryfall-launcher --locked
+scryfall-launcher --install-desktop
 ```
+
+The desktop entry goes to `~/.local/share/applications/scryfall-launcher.desktop`
+and the icon to `~/.local/share/icons/hicolor/scalable/apps/`
+(`$XDG_DATA_HOME` is respected). The entry starts the binary by its full path,
+so it works even if your launcher doesn't have `~/.cargo/bin` on its `PATH`;
+run `--install-desktop` again if you move the binary.
 
 To build without installing:
 
@@ -98,8 +108,9 @@ To build without installing:
 cargo build --release        # binary at target/release/scryfall-launcher
 ```
 
-To update, pull and run `cargo install --path . --locked` again (or the `--git`
-command). To remove it, run `cargo uninstall scryfall-launcher`.
+To update, pull and run `make install` again. To remove everything, run
+`make uninstall` (or `scryfall-launcher --uninstall-desktop`, then
+`cargo uninstall scryfall-launcher`).
 
 For command-line mode's buy-list keys, link the nsxiv key handler once, from
 the clone:
@@ -320,6 +331,7 @@ Other launchers work the same way: run `scryfall-launcher --gui <query>`.
 | Archidekt and Manaleak passwords | your desktop keyring, via `secret-tool` (never written to disk in plain text) |
 | Buy list | `~/.local/share/scryfall-launcher/buy-list.txt` (`$XDG_DATA_HOME` is respected; set `$SCRYFALL_BUY_LIST` to use another file) |
 | Image and exchange-rate cache | `~/.cache/scryfall-launcher` (`$XDG_CACHE_HOME` is respected) |
+| Desktop entry and icon | `~/.local/share/applications/` and `~/.local/share/icons/` (from `--install-desktop`) |
 
 Settings, opened with the gear button (or `gs`):
 
@@ -390,6 +402,7 @@ Source layout:
 | `src/edhrec.rs`, `src/combos.rs` | recommendations and combos |
 | `src/shops.rs`, `src/manaleak.rs`, `src/madhouse.rs` | shop stock checks and carts |
 | `src/buylist.rs`, `src/settings.rs` | the buy list, settings and keyring |
+| `src/desktop.rs`, `assets/` | the desktop entry and icon (`--install-desktop`) |
 | `nsxiv/key-handler` | buy-list keys for nsxiv |
 
 ## License
