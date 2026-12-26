@@ -3,7 +3,7 @@
 //! like a search.
 
 use super::{
-    BASE, Fetcher, Identifier, Image, Result, build_client, format_total, notify, report,
+    BASE, Card, Fetcher, Identifier, Image, Result, build_client, format_total, notify, report,
     scryfall_collection,
 };
 use reqwest::Client;
@@ -70,13 +70,35 @@ async fn card_link(client: &Client, id: &str) -> Result<(String, String)> {
         .error_for_status()?
         .json()
         .await?;
-    let url = card
-        .scryfall_uri
+    Ok((card.name, clean_url(&card.scryfall_uri)))
+}
+
+/// A Scryfall card page without its "?utm_source=api" query.
+pub fn clean_url(scryfall_uri: &str) -> String {
+    scryfall_uri
         .split('?')
         .next()
         .unwrap_or_default()
-        .to_owned();
-    Ok((card.name, url))
+        .to_owned()
+}
+
+/// Append "name - url" to the buy list unless the card is already on it.
+/// Returns whether it was added.
+pub fn add_card(name: &str, url: &str) -> Result<bool> {
+    let list = path()?;
+    if let Some(parent) = list.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut contents = std::fs::read_to_string(&list).unwrap_or_default();
+    if contents.lines().any(|l| l.ends_with(url)) {
+        return Ok(false);
+    }
+    if !contents.is_empty() && !contents.ends_with('\n') {
+        contents.push('\n');
+    }
+    contents.push_str(&format!("{name} - {url}\n"));
+    std::fs::write(&list, &contents)?;
+    Ok(true)
 }
 
 /// The (set, collector number) in a list line's
@@ -90,25 +112,14 @@ fn printing(line: &str) -> Option<(&str, &str)> {
 /// nsxiv key-handler mode: append each card's name and link to the list.
 pub async fn add() -> Result<()> {
     let ids = ids_from_stdin()?;
-    let list = path()?;
-    if let Some(parent) = list.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut contents = std::fs::read_to_string(&list).unwrap_or_default();
-
     let client = build_client()?;
     for id in ids {
         let (name, url) = card_link(&client, &id).await?;
-        if contents.lines().any(|l| l.ends_with(&url)) {
+        if add_card(&name, &url)? {
+            notify(&format!("Added {name}"));
+        } else {
             notify(&format!("{name} is already on the list"));
-            continue;
         }
-        if !contents.is_empty() && !contents.ends_with('\n') {
-            contents.push('\n');
-        }
-        contents.push_str(&format!("{name} - {url}\n"));
-        std::fs::write(&list, &contents)?;
-        notify(&format!("Added {name}"));
     }
     Ok(())
 }
@@ -116,26 +127,51 @@ pub async fn add() -> Result<()> {
 /// nsxiv key-handler mode: remove each card from the list.
 pub async fn remove() -> Result<()> {
     let ids = ids_from_stdin()?;
-    let list = path()?;
-    let mut contents = std::fs::read_to_string(&list).unwrap_or_default();
-
     let client = build_client()?;
     for id in ids {
         let (name, url) = card_link(&client, &id).await?;
-        let before = contents.lines().count();
-        contents = contents
-            .lines()
-            .filter(|l| !l.ends_with(&url))
-            .map(|l| format!("{l}\n"))
-            .collect();
-        if contents.lines().count() == before {
+        if remove_card(&url)? {
+            notify(&format!("Removed {name}"));
+        } else {
             notify(&format!("{name} isn't on the list"));
-            continue;
         }
-        std::fs::write(&list, &contents)?;
-        notify(&format!("Removed {name}"));
     }
     Ok(())
+}
+
+/// Remove a card (by its Scryfall page) from the buy list. Returns whether
+/// it was there.
+pub fn remove_card(url: &str) -> Result<bool> {
+    let list = path()?;
+    let contents = std::fs::read_to_string(&list).unwrap_or_default();
+    let kept: String = contents
+        .lines()
+        .filter(|l| !l.ends_with(url))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    if kept.lines().count() == contents.lines().count() {
+        return Ok(false);
+    }
+    std::fs::write(&list, kept)?;
+    Ok(true)
+}
+
+/// Every card on the list, in list order, with current prices.
+pub async fn cards(client: &Client) -> Result<Vec<Card>> {
+    let list = path()?;
+    let contents = std::fs::read_to_string(&list).unwrap_or_default();
+    let identifiers: Vec<Identifier> = contents
+        .lines()
+        .filter_map(printing)
+        .map(|(set, collector_number)| Identifier::Printing {
+            set,
+            collector_number,
+        })
+        .collect();
+    if identifiers.is_empty() {
+        return Ok(Vec::new());
+    }
+    scryfall_collection(client, identifiers).await
 }
 
 /// Fetch every card on the list, in list order, with current prices.

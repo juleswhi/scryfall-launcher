@@ -4,6 +4,14 @@ use reqwest::{
 };
 mod archidekt;
 mod buylist;
+mod combos;
+mod edhrec;
+mod gui;
+mod madhouse;
+mod manaleak;
+mod settings;
+mod shops;
+mod vim;
 
 use serde::{Deserialize, Serialize, de::IgnoredAny};
 use std::{
@@ -29,17 +37,25 @@ const DEFAULT_VIEWERS: &[&str] = &["nsxiv", "sxiv", "imv", "feh"];
 
 type Result<T> = std::result::Result<T, Box<dyn Error + Send + Sync>>;
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct ImageUris {
     normal: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct CardFace {
     image_uris: Option<ImageUris>,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    mana_cost: String,
+    #[serde(default)]
+    type_line: String,
+    #[serde(default)]
+    oracle_text: String,
 }
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Clone, Deserialize)]
 struct Prices {
     usd: Option<String>,
     usd_foil: Option<String>,
@@ -177,7 +193,7 @@ fn format_total(total: f64) -> String {
     format!("{symbol}{total:.2}")
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct Card {
     id: String,
     name: String,
@@ -189,6 +205,22 @@ struct Card {
     prices: Prices,
     #[serde(default)]
     type_line: String,
+    #[serde(default)]
+    scryfall_uri: String,
+    #[serde(default)]
+    mana_cost: String,
+    #[serde(default)]
+    oracle_text: String,
+    #[serde(default)]
+    set_name: String,
+    #[serde(default)]
+    rarity: String,
+    /// Format name to "legal", "not_legal", "banned" or "restricted".
+    #[serde(default)]
+    legalities: std::collections::HashMap<String, String>,
+    /// The card's colour identity, e.g. ["R", "U", "W"].
+    #[serde(default)]
+    color_identity: Vec<String>,
 }
 
 /// An image to show, plus the name it's displayed under in the viewer.
@@ -198,6 +230,31 @@ struct Image {
 }
 
 impl Card {
+    /// The name Scryfall's collection lookup and EDHREC know a card by: the
+    /// front face's, for double-faced cards.
+    fn front_name(&self) -> &str {
+        front_face(&self.name)
+    }
+
+    /// Whether the card can lead a Commander deck: a legendary creature (on
+    /// its front face), or one that says it can be your commander.
+    fn can_be_commander(&self) -> bool {
+        let front_type = match self.card_faces.first() {
+            Some(face) if !face.type_line.is_empty() => face.type_line.as_str(),
+            _ => self.type_line.split(" // ").next().unwrap_or_default(),
+        };
+        let says_so = std::iter::once(self.oracle_text.as_str())
+            .chain(self.card_faces.iter().map(|f| f.oracle_text.as_str()))
+            .any(|text| text.contains("can be your commander"));
+        (front_type.contains("Legendary") && front_type.contains("Creature")) || says_so
+    }
+
+    /// Whether every colour in this card's identity is in `identity` (so it
+    /// can go in a deck led by a commander with that identity).
+    fn fits_identity(&self, identity: &[String]) -> bool {
+        self.color_identity.iter().all(|c| identity.contains(c))
+    }
+
     /// One URL for normal cards, one per face for double-faced cards.
     fn image_urls(&self) -> Vec<&str> {
         match &self.image_uris {
@@ -244,7 +301,8 @@ fn cache_dir() -> Result<PathBuf> {
     Ok(dir)
 }
 
-async fn download(client: &Client, url: &str, path: &Path) -> Result<()> {
+/// Download `url` to `path`, returning the bytes too.
+async fn download(client: &Client, url: &str, path: &Path) -> Result<bytes::Bytes> {
     let bytes = client
         .get(url)
         .send()
@@ -257,7 +315,7 @@ async fn download(client: &Client, url: &str, path: &Path) -> Result<()> {
     let tmp = path.with_extension("part");
     tokio::fs::write(&tmp, &bytes).await?;
     tokio::fs::rename(&tmp, path).await?;
-    Ok(())
+    Ok(bytes)
 }
 
 /// Print a message, and also show it as a notification when there's no
@@ -277,6 +335,12 @@ fn notify(message: &str) {
         .status();
 }
 
+/// "Fable of the Mirror-Breaker" for "Fable of the Mirror-Breaker // Reflection
+/// of Kiki-Jiki"; other names are unchanged.
+fn front_face(name: &str) -> &str {
+    name.split(" // ").next().unwrap_or(name)
+}
+
 /// Scryfall's /cards/collection takes at most this many identifiers per request.
 const COLLECTION_BATCH: usize = 75;
 
@@ -290,6 +354,9 @@ enum Identifier<'a> {
     Printing {
         set: &'a str,
         collector_number: &'a str,
+    },
+    Name {
+        name: &'a str,
     },
 }
 
@@ -373,7 +440,7 @@ impl Fetcher {
             let semaphore = self.semaphore.clone();
             self.downloads.spawn(async move {
                 let _permit = semaphore.acquire_owned().await.expect("semaphore closed");
-                let result = download(&client, &url, &path).await;
+                let result = download(&client, &url, &path).await.map(drop);
                 if let Err(e) = &result {
                     eprintln!("failed to download {name}: {e}");
                 }
@@ -627,8 +694,9 @@ async fn run(mode: Mode) -> Result<bool> {
 
 fn usage() -> ExitCode {
     let name = env!("CARGO_PKG_NAME");
-    eprintln!("usage: {name} <scryfall query>");
-    eprintln!("       {name} --decks [archidekt user]   (default: $ARCHIDEKT_USER)");
+    eprintln!("usage: {name} [--gui [scryfall query]]   (open the search window)");
+    eprintln!("       {name} <scryfall query>");
+    eprintln!("       {name} --decks [archidekt user]   (default: $ARCHIDEKT_USER, then Settings)");
     eprintln!("       {name} --deck <archidekt deck url or id>");
     eprintln!("       {name} --buy-list   (view the buy list)");
     eprintln!("       {name} --list-decks [archidekt user]   (one per line, for launchers)");
@@ -636,8 +704,28 @@ fn usage() -> ExitCode {
     ExitCode::from(2)
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(rt) => rt,
+        Err(e) => {
+            report(&format!("error: {e}"));
+            return ExitCode::FAILURE;
+        }
+    };
+    if env::args().len() <= 1 || env::args().nth(1).as_deref() == Some("--gui") {
+        let query = env::args().skip(2).collect::<Vec<_>>().join(" ");
+        return match gui::run(runtime.handle().clone(), query) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                report(&format!("error: {e}"));
+                ExitCode::FAILURE
+            }
+        };
+    }
+    runtime.block_on(cli())
+}
+
+async fn cli() -> ExitCode {
     let handler = match env::args().nth(1).as_deref() {
         Some("--add-to-buy-list") => Some(true),
         Some("--remove-from-buy-list") => Some(false),
@@ -665,6 +753,7 @@ async fn main() -> ExitCode {
                 .get(1)
                 .cloned()
                 .or_else(|| env::var("ARCHIDEKT_USER").ok())
+                .or_else(|| Some(settings::Settings::load().archidekt_username))
             {
                 Some(user) if !user.is_empty() && flag == "--decks" => Mode::Decks(user),
                 Some(user) if !user.is_empty() => Mode::ListDecks(user),
@@ -691,5 +780,52 @@ async fn main() -> ExitCode {
             report(&format!("error: {e}"));
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn card(value: serde_json::Value) -> Card {
+        serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn commanders() {
+        let kykar = card(serde_json::json!({"id": "1", "name": "Kykar, Wind's Fury",
+            "type_line": "Legendary Creature — Bird Wizard", "color_identity": ["R", "U", "W"]}));
+        assert!(kykar.can_be_commander());
+        let altar = card(serde_json::json!({"id": "2", "name": "Ashnod's Altar",
+            "type_line": "Artifact", "color_identity": []}));
+        assert!(!altar.can_be_commander());
+        let walker = card(
+            serde_json::json!({"id": "3", "name": "Teferi, Temporal Archmage",
+            "type_line": "Legendary Planeswalker — Teferi",
+            "oracle_text": "Teferi, Temporal Archmage can be your commander."}),
+        );
+        assert!(walker.can_be_commander());
+        // Only the front face counts.
+        let fable = card(serde_json::json!({"id": "4",
+        "name": "Fable of the Mirror-Breaker // Reflection of Kiki-Jiki",
+        "type_line": "Enchantment — Saga // Enchantment Creature — Goblin Shaman",
+        "card_faces": [
+            {"name": "Fable of the Mirror-Breaker", "type_line": "Enchantment — Saga"},
+            {"name": "Reflection of Kiki-Jiki", "type_line": "Enchantment Creature — Goblin Shaman"},
+        ]}));
+        assert!(!fable.can_be_commander());
+    }
+
+    #[test]
+    fn identity() {
+        let identity = vec!["R".to_owned(), "U".to_owned(), "W".to_owned()];
+        let bolt =
+            card(serde_json::json!({"id": "1", "name": "Lightning Bolt", "color_identity": ["R"]}));
+        let ring = card(serde_json::json!({"id": "2", "name": "Sol Ring", "color_identity": []}));
+        let cultivate =
+            card(serde_json::json!({"id": "3", "name": "Cultivate", "color_identity": ["G"]}));
+        assert!(bolt.fits_identity(&identity));
+        assert!(ring.fits_identity(&identity));
+        assert!(!cultivate.fits_identity(&identity));
     }
 }
