@@ -199,13 +199,18 @@ struct DeckCard {
     #[serde(default)]
     categories: Option<Vec<String>>,
     card: DeckCardInfo,
-    #[serde(default = "normal")]
+    #[serde(default = "normal", deserialize_with = "normal_if_null")]
     modifier: String,
     #[serde(default)]
     label: Option<String>,
-    #[serde(default)]
+    // Archidekt sends null for these on some (older) decks.
+    #[serde(default, deserialize_with = "default_if_null")]
     companion: bool,
-    #[serde(rename = "flippedDefault", default)]
+    #[serde(
+        rename = "flippedDefault",
+        default,
+        deserialize_with = "default_if_null"
+    )]
     flipped_default: bool,
     #[serde(rename = "customCmc", default)]
     custom_cmc: Option<serde_json::Value>,
@@ -216,6 +221,18 @@ struct DeckCard {
 
 fn normal() -> String {
     "Normal".into()
+}
+
+fn default_if_null<'de, D, T>(d: D) -> std::result::Result<T, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+fn normal_if_null<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_else(normal))
 }
 
 #[derive(Debug, Deserialize)]
@@ -438,6 +455,51 @@ pub struct DeckEntry {
 
 pub struct LoadedDeck {
     pub entries: Vec<DeckEntry>,
+}
+
+/// The names of a deck's cards and how many of each, without boards like the
+/// maybeboard: its commanders, then the rest.
+pub struct DeckCards {
+    pub commanders: Vec<(String, u32)>,
+    pub main: Vec<(String, u32)>,
+}
+
+impl DeckCards {
+    /// How many cards, commanders included.
+    pub fn count(&self) -> u32 {
+        self.commanders
+            .iter()
+            .chain(&self.main)
+            .map(|(_, n)| n)
+            .sum()
+    }
+}
+
+/// A deck's card names, straight from Archidekt (quicker than `load_deck`,
+/// which also asks Scryfall about every card).
+pub async fn deck_cards(client: &Client, account: Option<&Account>, id: u64) -> Result<DeckCards> {
+    let deck = Deck::fetch(client, account, id).await?;
+    let categories: HashMap<&str, &Category> = deck
+        .categories
+        .iter()
+        .map(|c| (c.name.as_str(), c))
+        .collect();
+    let mut cards = DeckCards {
+        commanders: Vec::new(),
+        main: Vec::new(),
+    };
+    for dc in &deck.cards {
+        let Some(oracle) = dc.card.oracle.as_ref().filter(|o| !o.name.is_empty()) else {
+            continue;
+        };
+        let line = (oracle.name.clone(), dc.quantity);
+        match Section::for_card(dc, &oracle.types.join(" "), &categories) {
+            Section::Board(_) => {}
+            Section::Commander => cards.commanders.push(line),
+            _ => cards.main.push(line),
+        }
+    }
+    Ok(cards)
 }
 
 /// A deck's cards with their Scryfall data, ordered by section and then name.
@@ -911,6 +973,19 @@ mod tests {
             serde_json::to_value(&body).unwrap(),
             serde_json::json!({"name": "Test", "deckFormat": 3, "private": true, "description": ""})
         );
+    }
+
+    #[test]
+    fn reads_null_card_fields() {
+        let card: DeckCard = serde_json::from_str(
+            r#"{"id": 1, "quantity": 1, "categories": null, "modifier": null,
+                "label": null, "companion": null, "flippedDefault": null,
+                "customCmc": null, "deletedAt": null,
+                "card": {"id": 2, "uid": "abc", "oracleCard": {"name": "Sol Ring"}}}"#,
+        )
+        .unwrap();
+        assert!(!card.flipped_default && !card.companion);
+        assert_eq!(card.modifier, "Normal");
     }
 
     #[test]

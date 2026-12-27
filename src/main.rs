@@ -3,6 +3,7 @@ use reqwest::{
     header::{ACCEPT, HeaderMap, HeaderValue},
 };
 mod archidekt;
+mod bracket;
 mod buylist;
 mod combos;
 mod desktop;

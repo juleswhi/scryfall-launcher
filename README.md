@@ -41,7 +41,7 @@ command line opens the results in an image viewer such as nsxiv.
   commanders, filtered to their colour identity) and Commander Spellbook's
   combos.
 - **Archidekt**: browse your decks, filter by section, add and remove cards,
-  and create new decks.
+  and create new decks. Each deck shows its estimated Commander bracket.
 - **Buy list**: one keystroke to add a card; badges show which shops have each
   card in stock; compare Manaleak and Magic Madhouse and fill your carts.
 - **Keyboard first**: optional Vim mode with motions, operators, counts and
@@ -179,11 +179,25 @@ page; Esc, Backspace, the Back button or the mouse's back button go back.
 
 ### Archidekt decks
 
-Click **Decks** to list your Archidekt decks, and a deck to see its cards
-(commander first, then by type) with quantities, the card count and total
-price. Above a deck's cards is a button per section (Commander, Creature,
-Instant, …, Land, and boards like Sideboard) with its card count: click one to
-show only that section, or All for everything.
+Click **Decks** to list your Archidekt decks, each with its card count
+(commanders included, sideboard and maybeboard not) and its estimated bracket,
+and click a deck to see its cards (commander first, then by type) with
+quantities, the card count and total price. Above a deck's cards is a button
+per section (Commander, Creature, Instant, …, Land, and boards like Sideboard)
+with its card count: click one to show only that section, or All for
+everything.
+
+Next to the deck's name is its **bracket** (1–5, from the official Commander
+brackets), as Commander Spellbook estimates it from the deck's game changers,
+mass land denial, extra turns and combos. A range like *3–4+* means the
+estimate couldn't pin it down. Hover over it to see why: how many game
+changers and which, and which kinds of combo push the deck up. The estimate
+leaves out sideboards and maybeboards and is updated after you edit the deck.
+Estimates are cached (in `brackets.json` in the cache folder), so the deck
+list only asks again about decks that have changed on Archidekt, or after a
+week.
+Click it to open Commander Spellbook's *Find my combos* page, where you can
+paste the list to see the combos themselves.
 
 Set your account in Settings:
 
@@ -379,7 +393,7 @@ the shops' own, in GBP.
 | --- | --- | --- |
 | Scryfall | search, card data and images | [official](https://scryfall.com/docs/api) |
 | EDHREC | recommendations | the JSON behind its pages (unofficial) |
-| Commander Spellbook | combos | its public backend (unofficial) |
+| Commander Spellbook | combos and deck brackets | its public backend (unofficial) |
 | Archidekt | decks, editing, new decks | the API its own site uses (unofficial) |
 | Manaleak | stock and cart | its web pages (no API) |
 | Magic Madhouse | stock and cart links | the search its own site uses (unofficial) |
@@ -420,7 +434,7 @@ Source layout:
 | `src/gui/` | the window: grid, card page, shop windows, settings, welcome, keys, themes |
 | `src/vim.rs` | Vim keys for the search bar and the window |
 | `src/archidekt.rs` | Archidekt decks and editing |
-| `src/edhrec.rs`, `src/combos.rs` | recommendations and combos |
+| `src/edhrec.rs`, `src/combos.rs`, `src/bracket.rs` | recommendations, combos and deck brackets |
 | `src/shops.rs`, `src/manaleak.rs`, `src/madhouse.rs` | shop stock checks and carts |
 | `src/buylist.rs`, `src/settings.rs` | the buy list, settings and keyring |
 | `src/desktop.rs`, `assets/` | the desktop entry and icon (`--install-desktop`) |

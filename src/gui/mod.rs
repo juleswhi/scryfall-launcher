@@ -5,6 +5,7 @@
 //! see `keys`.
 
 mod alternate;
+mod deck_bracket;
 mod help;
 mod keys;
 mod new_deck;
@@ -363,6 +364,8 @@ struct App {
     /// A deck whose sections changed (a new commander), to reload once it's
     /// in view.
     deck_changed: Arc<Mutex<Option<u64>>>,
+    /// Decks' card counts and brackets, from Commander Spellbook.
+    ratings: deck_bracket::Ratings,
 
     settings_open: bool,
     form_username: String,
@@ -458,7 +461,9 @@ pub fn run(runtime: Handle, query: String) -> Result<()> {
             theme::set(&cc.egui_ctx, &settings.theme);
             let query_given = !query.trim().is_empty();
             let stock = shop::Stock::new(&client);
+            let ratings = deck_bracket::Ratings::load(&cache);
             let mut app = App {
+                ratings,
                 runtime,
                 client,
                 cache,
@@ -873,9 +878,11 @@ impl App {
             ctx.clone(),
         );
         let id = deck.id;
+        let rate = self.rate_open_deck(id);
         self.task = Some(self.runtime.spawn(async move {
             let outcome = async {
                 let deck = archidekt::load_deck(&client, account.as_deref(), id).await?;
+                rate.loaded(&deck.entries, &ctx);
                 let mut loads = JoinSet::new();
                 for entry in deck.entries {
                     let index = loader.push(&entry.card, |view| {
@@ -1440,6 +1447,7 @@ impl App {
             }
         };
         drop(decks);
+        self.rate_decks(ui.ctx(), &list);
 
         let mut open = None;
         self.deck_cursor = self.deck_cursor.min(list.len() - 1);
@@ -1456,14 +1464,31 @@ impl App {
                         .inner_margin(egui::Margin::symmetric(16, 12));
                     let inner = frame.show(ui, |ui| {
                         ui.set_width(ui.available_width());
-                        ui.label(RichText::new(&deck.name).size(20.0).color(theme::accent()));
+                        let rating = self.ratings.get(deck.id);
+                        let badge = ui
+                            .horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(&deck.name).size(20.0).color(theme::accent()),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    deck_bracket::badge(ui, rating.as_ref(), 14.0).map(|b| b.rect)
+                                })
+                                .inner
+                            })
+                            .inner;
                         let date = deck.updated_at.get(..10).unwrap_or(&deck.updated_at);
-                        let mut details = format!("{} cards · updated {date}", deck.size);
+                        // Archidekt's own count includes boards like the
+                        // maybeboard; the one worked out here doesn't.
+                        let count = rating.as_ref().and_then(|r| r.cards).unwrap_or(deck.size);
+                        let cards = if count == 1 { "card" } else { "cards" };
+                        let mut details = format!("{count} {cards} · updated {date}");
                         if deck.private {
                             details.push_str(" · private");
                         }
                         ui.label(RichText::new(details).weak());
+                        (badge, rating)
                     });
+                    let (badge, rating) = &inner.inner;
                     let response = ui.interact(
                         inner.response.rect,
                         ui.scope_id().with(deck.id),
@@ -1493,6 +1518,18 @@ impl App {
                         self.targets
                             .push((Target::Deck(deck.clone()), inner.response.rect));
                     }
+                    // The whole deck is the button, so show why it's in its
+                    // bracket only while over the badge.
+                    let over_badge = badge.is_some_and(|rect| {
+                        ui.ctx()
+                            .pointer_hover_pos()
+                            .is_some_and(|pos| rect.contains(pos))
+                    });
+                    let response = if over_badge {
+                        response.on_hover_ui(|ui| deck_bracket::explain(ui, rating.as_ref(), false))
+                    } else {
+                        response
+                    };
                     if response.clicked() {
                         open = Some(deck.clone());
                     }
@@ -1528,6 +1565,7 @@ impl App {
                     RichText::new(format!("{count} {cards} · {}", format_total(total))).weak(),
                 );
             }
+            self.bracket_label(ui, id);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Open on Archidekt").clicked() {
                     ui.ctx().open_url(egui::OpenUrl::new_tab(format!(
