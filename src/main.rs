@@ -11,6 +11,7 @@ mod edhrec;
 mod gui;
 mod madhouse;
 mod manaleak;
+mod migrate;
 mod settings;
 mod shops;
 mod vim;
@@ -223,6 +224,9 @@ struct Card {
     /// The card's colour identity, e.g. ["R", "U", "W"].
     #[serde(default)]
     color_identity: Vec<String>,
+    /// On the Commander Game Changers list, which limits it to bracket 3+.
+    #[serde(default)]
+    game_changer: bool,
 }
 
 /// An image to show, plus the name it's displayed under in the viewer.
@@ -292,7 +296,7 @@ fn build_client() -> reqwest::Result<Client> {
         .build()
 }
 
-/// $XDG_CACHE_HOME/scryfall-launcher, falling back to ~/.cache/scryfall-launcher.
+/// $XDG_CACHE_HOME/spellslinger, falling back to ~/.cache/spellslinger.
 fn cache_dir() -> Result<PathBuf> {
     let base = match env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
@@ -589,7 +593,7 @@ fn view(dir: &Path, paths: &[PathBuf]) -> Result<()> {
         let program = parts.next().ok_or("SCRYFALL_VIEWER is empty")?;
         Command::new(program)
             .current_dir(dir)
-            .env("SCRYFALL_LAUNCHER", &exe)
+            .env("SPELLSLINGER", &exe)
             .args(parts)
             .args(paths)
             .status()?;
@@ -599,7 +603,7 @@ fn view(dir: &Path, paths: &[PathBuf]) -> Result<()> {
     for program in DEFAULT_VIEWERS {
         match Command::new(program)
             .current_dir(dir)
-            .env("SCRYFALL_LAUNCHER", &exe)
+            .env("SPELLSLINGER", &exe)
             .args(paths)
             .status()
         {
@@ -707,6 +711,7 @@ fn usage() -> ExitCode {
 }
 
 fn main() -> ExitCode {
+    migrate::folders();
     let desktop = match env::args().nth(1).as_deref() {
         Some("--install-desktop") => Some(desktop::install()),
         Some("--uninstall-desktop") => Some(desktop::uninstall()),
@@ -805,6 +810,15 @@ mod tests {
 
     fn card(value: serde_json::Value) -> Card {
         serde_json::from_value(value).unwrap()
+    }
+
+    #[test]
+    fn game_changers() {
+        let rhystic =
+            card(serde_json::json!({"id": "1", "name": "Rhystic Study", "game_changer": true}));
+        assert!(rhystic.game_changer);
+        // Cards from before Scryfall had the field aren't.
+        assert!(!card(serde_json::json!({"id": "2", "name": "Sol Ring"})).game_changer);
     }
 
     #[test]

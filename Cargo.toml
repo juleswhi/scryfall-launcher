@@ -1,10 +1,10 @@
 [package]
-name = "scryfall-launcher"
+name = "spellslinger"
 version = "0.2.0"
 edition = "2024"
 rust-version = "1.96"
 description = "A keyboard-driven Magic: The Gathering card search for the Linux desktop: Scryfall search, EDHREC recommendations, combos, Archidekt decks and UK shop prices"
-repository = "https://github.com/juleswhi/scryfall-launcher"
+repository = "https://github.com/juleswhi/spellslinger"
 readme = "README.md"
 license-file = "LICENSE"
 keywords = ["mtg", "scryfall", "archidekt", "edhrec", "egui"]

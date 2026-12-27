@@ -13,7 +13,7 @@ use std::{
 };
 
 const NAME: &str = env!("CARGO_PKG_NAME");
-const ICON: &str = include_str!("../assets/scryfall-launcher.svg");
+const ICON: &str = include_str!("../assets/spellslinger.svg");
 
 /// `$XDG_DATA_HOME`, else `~/.local/share`.
 fn data_home() -> Result<PathBuf> {
@@ -25,13 +25,26 @@ fn data_home() -> Result<PathBuf> {
     }
 }
 
-fn entry_path(data: &Path) -> PathBuf {
-    data.join("applications").join(format!("{NAME}.desktop"))
+fn entry_path(data: &Path, name: &str) -> PathBuf {
+    data.join("applications").join(format!("{name}.desktop"))
 }
 
-fn icon_path(data: &Path) -> PathBuf {
+fn icon_path(data: &Path, name: &str) -> PathBuf {
     data.join("icons/hicolor/scalable/apps")
-        .join(format!("{NAME}.svg"))
+        .join(format!("{name}.svg"))
+}
+
+/// Remove the old name's entry and icon, if they're there.
+fn remove_old(data: &Path) -> Result<()> {
+    let old = crate::migrate::OLD_NAME;
+    for file in [entry_path(data, old), icon_path(data, old)] {
+        match std::fs::remove_file(&file) {
+            Ok(()) => println!("Removed {}", file.display()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("couldn't remove {}: {e}", file.display()).into()),
+        }
+    }
+    Ok(())
 }
 
 /// A path for an Exec line: quoted, with the characters the desktop entry
@@ -58,7 +71,7 @@ fn entry(exe: &Path) -> String {
     format!(
         "[Desktop Entry]
 Type=Application
-Name=Scryfall Launcher
+Name=Spellslinger
 GenericName=Card Search
 Comment={}
 Exec={} --gui
@@ -77,7 +90,8 @@ StartupWMClass={NAME}
 pub fn install() -> Result<()> {
     let exe = env::current_exe()?;
     let data = data_home()?;
-    let (entry_file, icon_file) = (entry_path(&data), icon_path(&data));
+    remove_old(&data)?;
+    let (entry_file, icon_file) = (entry_path(&data, NAME), icon_path(&data, NAME));
     for file in [&entry_file, &icon_file] {
         if let Some(dir) = file.parent() {
             std::fs::create_dir_all(dir)?;
@@ -89,7 +103,7 @@ pub fn install() -> Result<()> {
     println!("Installed {}", entry_file.display());
     println!("Installed {}", icon_file.display());
     println!(
-        "Scryfall Launcher should now be in your app launcher (starting {}).",
+        "Spellslinger should now be in your app launcher (starting {}).",
         exe.display()
     );
     Ok(())
@@ -98,7 +112,8 @@ pub fn install() -> Result<()> {
 /// Remove the desktop entry and icon.
 pub fn uninstall() -> Result<()> {
     let data = data_home()?;
-    for file in [entry_path(&data), icon_path(&data)] {
+    remove_old(&data)?;
+    for file in [entry_path(&data, NAME), icon_path(&data, NAME)] {
         match std::fs::remove_file(&file) {
             Ok(()) => println!("Removed {}", file.display()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -130,8 +145,8 @@ mod tests {
     #[test]
     fn quotes_exec_paths() {
         assert_eq!(
-            exec_quote(Path::new("/home/a b/.cargo/bin/scryfall-launcher")),
-            "\"/home/a b/.cargo/bin/scryfall-launcher\""
+            exec_quote(Path::new("/home/a b/.cargo/bin/spellslinger")),
+            "\"/home/a b/.cargo/bin/spellslinger\""
         );
         assert_eq!(
             exec_quote(Path::new("/odd/$x\"y%z")),
@@ -141,11 +156,11 @@ mod tests {
 
     #[test]
     fn entry_starts_the_window() {
-        let entry = entry(Path::new("/usr/bin/scryfall-launcher"));
+        let entry = entry(Path::new("/usr/bin/spellslinger"));
         assert!(entry.starts_with("[Desktop Entry]\n"));
-        assert!(entry.contains("\nExec=\"/usr/bin/scryfall-launcher\" --gui\n"));
-        assert!(entry.contains("\nIcon=scryfall-launcher\n"));
-        assert!(entry.contains("\nStartupWMClass=scryfall-launcher\n"));
+        assert!(entry.contains("\nExec=\"/usr/bin/spellslinger\" --gui\n"));
+        assert!(entry.contains("\nIcon=spellslinger\n"));
+        assert!(entry.contains("\nStartupWMClass=spellslinger\n"));
     }
 
     #[test]

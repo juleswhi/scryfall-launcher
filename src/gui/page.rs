@@ -783,6 +783,9 @@ fn details(ui: &mut egui::Ui, card: &Card, prices: &str) {
         ui.horizontal_wrapped(|ui| {
             let size = if i == 0 { 28.0 } else { 22.0 };
             ui.label(RichText::new(name).size(size).color(theme::accent()));
+            if i == 0 && card.game_changer {
+                super::game_changer_mark(ui, 22.0);
+            }
             if !cost.is_empty() {
                 ui.label(RichText::new(cost).size(18.0).weak());
             }

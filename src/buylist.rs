@@ -21,8 +21,8 @@ struct CardLink {
     scryfall_uri: String,
 }
 
-/// $SCRYFALL_BUY_LIST, else $XDG_DATA_HOME/scryfall-launcher/buy-list.txt,
-/// falling back to ~/.local/share/scryfall-launcher/buy-list.txt.
+/// $SCRYFALL_BUY_LIST, else $XDG_DATA_HOME/spellslinger/buy-list.txt,
+/// falling back to ~/.local/share/spellslinger/buy-list.txt.
 fn path() -> Result<PathBuf> {
     if let Some(path) = env::var_os("SCRYFALL_BUY_LIST").filter(|v| !v.is_empty()) {
         return Ok(PathBuf::from(path));
@@ -55,7 +55,7 @@ fn ids_from_stdin() -> Result<Vec<String>> {
             // Both faces of a double-faced card share an id.
             Some(id) if !ids.contains(&id) => ids.push(id),
             Some(_) => {}
-            None => eprintln!("not a scryfall-launcher image: {line}"),
+            None => eprintln!("not a spellslinger image: {line}"),
         }
     }
     Ok(ids)

@@ -35,6 +35,10 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
                 "your Archidekt decks (j k move, Enter opens; q then the New deck label to make one)",
             ),
             ("[ ]", "in a deck: previous / next section filter"),
+            (
+                "Tab",
+                "type in the search bar; in a deck, also switch between searching it and Scryfall",
+            ),
             ("gb", "your buy list"),
             ("Ctrl-6", "back to the previous view, and again to return"),
             (

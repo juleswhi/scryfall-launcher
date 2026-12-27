@@ -6,6 +6,7 @@
 
 mod alternate;
 mod deck_bracket;
+mod deck_search;
 mod help;
 mod keys;
 mod new_deck;
@@ -55,6 +56,8 @@ const BAR_HEIGHT: f32 = 64.0;
 const ICON_SETTINGS: &str = "\u{f013}";
 const ICON_DECKS: &str = "\u{f0638}";
 const ICON_BUY_LIST: &str = "\u{f07a}";
+/// A lightning bolt, by the names of game changers.
+const ICON_GAME_CHANGER: &str = "\u{f0e7}";
 
 // Theme: warm near-black with a yellow accent.
 
@@ -349,6 +352,14 @@ struct App {
     client: Client,
     cache: PathBuf,
     query: String,
+    /// In a deck, the search box searches the deck's cards (Tab switches).
+    deck_search: bool,
+    /// The query of whichever search the box isn't doing now.
+    other_query: String,
+    /// Tab was pressed this frame (taken before egui sees it: see
+    /// `raw_input_hook`).
+    tab_pressed: bool,
+    deck_matches: deck_search::SharedMatches,
     view: View,
     results: Shared,
     /// Loading the current results, aborted when something else is shown.
@@ -469,6 +480,10 @@ pub fn run(runtime: Handle, query: String) -> Result<()> {
                 cache,
                 search_on_start: !query.trim().is_empty(),
                 query,
+                deck_search: false,
+                other_query: String::new(),
+                tab_pressed: false,
+                deck_matches: Arc::default(),
                 view: View::Search,
                 results: Arc::new(Mutex::new(Results {
                     status: Status::Idle,
@@ -658,7 +673,7 @@ impl App {
     fn start_search(&mut self, ctx: &egui::Context, trigger: Trigger) {
         let query = self.full_query();
         self.query_changed_at = None;
-        if query.is_empty() {
+        if query.is_empty() || self.searching_deck() {
             return;
         }
         let (status_ok, noted) = {
@@ -706,6 +721,10 @@ impl App {
 
     /// Search shortly after typing stops, and again whenever the query changes.
     fn search_as_you_type(&mut self, ctx: &egui::Context) {
+        if self.searching_deck() {
+            self.search_deck_as_you_type(ctx);
+            return;
+        }
         if self.query != self.query_seen {
             self.query_seen = self.query.clone();
             self.query_changed_at = Some(std::time::Instant::now());
@@ -829,7 +848,7 @@ impl App {
     /// section is picked, otherwise the deck itself (no sideboard or
     /// maybeboard).
     pub(super) fn deck_lines(&self) -> Vec<(Arc<Card>, u32)> {
-        let filtered = self.deck_filter.is_some();
+        let filtered = self.deck_filter.is_some() || self.deck_search_filter().is_some();
         let shown = self.shown();
         let results = self.results.lock().unwrap();
         shown
@@ -1178,12 +1197,14 @@ impl App {
             View::Deck { .. } => self.deck_filter.as_deref(),
             _ => None,
         };
+        let found = self.deck_search_filter();
         let results = self.results.lock().unwrap();
         (0..results.cards.len())
             .filter(|&i| {
                 let card = &results.cards[i];
                 !card.removed
                     && filter.is_none_or(|f| card.deck.as_ref().is_some_and(|d| d.section == f))
+                    && deck_search::shows(&card.card, found.as_ref())
             })
             .collect()
     }
@@ -1231,7 +1252,16 @@ impl App {
     }
 
     fn top_bar(&mut self, ui: &mut egui::Ui) {
-        ui.add_space(12.0);
+        ui.add_space(6.0);
+        // What the search bar searches (Tab switches, in a deck).
+        let mode = match self.results_view() {
+            View::Deck { name, .. } if self.searching_deck() => {
+                RichText::new(format!("Searching deck: {name}")).color(theme::accent())
+            }
+            _ => RichText::new("Searching Scryfall").weak(),
+        };
+        ui.label(mode.size(13.0));
+        ui.add_space(2.0);
         ui.allocate_ui_with_layout(
             Vec2::new(ui.available_width(), BAR_HEIGHT),
             Layout::right_to_left(Align::Center),
@@ -1292,10 +1322,16 @@ impl App {
             self.focus_search = true;
             self.place_insert_cursor = false;
         }
+        let deck_mode = self.searching_deck();
+        let hint = if deck_mode {
+            "Search this deck"
+        } else {
+            "Search Scryfall"
+        };
         let edit = egui::TextEdit::singleline(&mut self.query)
             .id(self.search_id)
             .interactive(typing)
-            .hint_text(RichText::new("Search Scryfall").font(font.clone()))
+            .hint_text(RichText::new(hint).font(font.clone()))
             .font(font.clone())
             .margin(Vec2::new(16.0, 14.0))
             .desired_width(f32::INFINITY);
@@ -1328,11 +1364,13 @@ impl App {
             response.request_focus();
             self.focus_search = false;
         }
-        // The prompt from Settings, faintly at the right, while there's room.
+        // The prompt from Settings, faintly at the right, while there's room
+        // (it isn't added to deck searches).
         let prompt = self.settings.search_prompt.trim();
-        if !prompt.is_empty() {
+        if !deck_mode && !prompt.is_empty() {
+            let note = format!("+ {prompt}");
             let galley = ui.painter().layout_no_wrap(
-                format!("+ {prompt}"),
+                note,
                 FontId::new(18.0, FontFamily::Proportional),
                 theme::text().gamma_multiply(0.45),
             );
@@ -1347,13 +1385,27 @@ impl App {
             }
         }
         // An invalid query (found while typing) gets a red border.
-        let invalid = self
-            .results
-            .lock()
-            .unwrap()
-            .note
-            .as_ref()
-            .is_some_and(|n| n.invalid && n.query == self.full_query());
+        let deck_error = deck_mode
+            .then(|| {
+                self.deck_matches
+                    .lock()
+                    .unwrap()
+                    .error_for(&self.query)
+                    .map(str::to_owned)
+            })
+            .flatten();
+        let invalid = deck_error.is_some()
+            || (!deck_mode
+                && self
+                    .results
+                    .lock()
+                    .unwrap()
+                    .note
+                    .as_ref()
+                    .is_some_and(|n| n.invalid && n.query == self.full_query()));
+        if let Some(reason) = &deck_error {
+            response.clone().on_hover_text(reason);
+        }
         if invalid {
             ui.painter().rect_stroke(
                 response.rect,
@@ -1363,7 +1415,11 @@ impl App {
             );
         }
         if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-            self.start_search(ui.ctx(), Trigger::Enter);
+            if deck_mode {
+                self.show_from_top();
+            } else {
+                self.start_search(ui.ctx(), Trigger::Enter);
+            }
             if vim {
                 // Straight to the cards.
                 self.vim.leave_insert(&self.query, self.insert_cursor + 1);
@@ -1636,6 +1692,9 @@ impl App {
             let message = match &results.status {
                 Status::Idle => return,
                 Status::Loading => None,
+                Status::Done if current_deck.is_some() && self.deck_search_filter().is_some() => {
+                    Some(RichText::new("No cards in this deck match"))
+                }
                 Status::Done if current_deck.is_some() && self.deck_filter.is_some() => {
                     Some(RichText::new("No cards in this section"))
                 }
@@ -2137,7 +2196,17 @@ fn card_tile(
             }
         });
 
-        ui.add(egui::Label::new(RichText::new(&card.name).color(theme::accent())).truncate());
+        if card.card.game_changer {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 4.0;
+                game_changer_mark(ui, 14.0);
+                ui.add(
+                    egui::Label::new(RichText::new(&card.name).color(theme::accent())).truncate(),
+                );
+            });
+        } else {
+            ui.add(egui::Label::new(RichText::new(&card.name).color(theme::accent())).truncate());
+        }
         let price = card.prices.label();
         let caption = match (&card.caption, &card.deck) {
             (Some(caption), _) => caption.clone(),
@@ -2343,6 +2412,15 @@ fn install_font(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+/// The bolt marking a game changer, with what that means on hover.
+fn game_changer_mark(ui: &mut egui::Ui, size: f32) -> egui::Response {
+    ui.label(icon(ICON_GAME_CHANGER, size).color(deck_bracket::colour(3)))
+        .on_hover_text(
+            "Game changer: on the official Commander list of cards that change games \
+             most. A deck with 1 to 3 is bracket 3 or higher; with 4 or more, 4 or higher.",
+        )
+}
+
 /// An icon followed by a label, for a button.
 fn icon_and_text(ui: &egui::Ui, glyph: &str, label: &str, size: f32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
@@ -2397,6 +2475,28 @@ fn ctrl_c_is_escape(ctx: &egui::Context) {
 }
 
 impl eframe::App for App {
+    /// Take plain Tab for the search bar (see `on_tab`), unless a dialog,
+    /// menu or the like is open, where it moves between fields as usual.
+    fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
+        let ours = !self.welcome
+            && !self.settings_open
+            && !self.help_open
+            && self.new_deck.is_none()
+            && self.shop.is_none()
+            && self.command.is_none()
+            && self.hints.is_none()
+            && self.key_menu.is_none()
+            && self.view != View::Card;
+        if !ours {
+            return;
+        }
+        let is_tab = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Tab, modifiers, .. } if !modifiers.any());
+        self.tab_pressed |= raw_input.events.iter().any(
+            |e| matches!(e, egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers, .. } if !modifiers.any()),
+        );
+        raw_input.events.retain(|e| !is_tab(e));
+    }
+
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         ctrl_c_is_escape(&ctx);
@@ -2408,6 +2508,10 @@ impl eframe::App for App {
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             self.help_open = !self.help_open;
+        }
+        self.end_deck_search_if_left(&ctx);
+        if std::mem::take(&mut self.tab_pressed) {
+            self.on_tab(&ctx);
         }
         self.track_place();
         if !self.welcome

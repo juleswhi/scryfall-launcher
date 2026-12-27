@@ -349,7 +349,7 @@ pub(super) fn explain(ui: &mut egui::Ui, rating: Option<&Rating>, clickable: boo
 }
 
 /// Green for bracket 1 through red for 4+, purple for none (banned cards).
-fn colour(level: u8) -> egui::Color32 {
+pub(super) fn colour(level: u8) -> egui::Color32 {
     match level {
         1 => egui::Color32::from_rgb(0x8a, 0xc9, 0x7a),
         2 => egui::Color32::from_rgb(0x7a, 0xb8, 0xd9),

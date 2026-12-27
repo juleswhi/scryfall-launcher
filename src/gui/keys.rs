@@ -595,6 +595,10 @@ impl App {
                 ui.label(RichText::new(format!(":{command}█")).size(15.0));
             } else if let Some(message) = &self.message {
                 ui.label(RichText::new(message).color(theme::error()));
+            } else if self.searching_deck() {
+                if let Some(reason) = self.deck_matches.lock().unwrap().error_for(&self.query) {
+                    ui.label(RichText::new(reason).color(theme::error()));
+                }
             } else if let Some(note) = &self.results.lock().unwrap().note
                 && note.query == self.full_query()
             {

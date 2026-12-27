@@ -26,7 +26,7 @@ impl App {
                         ui.set_width(width);
                         ui.add_space(28.0);
                         ui.label(
-                            RichText::new("Welcome to Scryfall Launcher")
+                            RichText::new("Welcome to Spellslinger")
                                 .size(30.0)
                                 .color(theme::accent()),
                         );

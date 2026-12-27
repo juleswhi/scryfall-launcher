@@ -47,6 +47,7 @@ impl App {
         };
         match place.view.clone() {
             View::Search => {
+                self.leave_deck_search(ctx);
                 self.query = place.query;
                 self.query_seen = self.query.clone();
                 self.query_changed_at = None;

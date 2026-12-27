@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <!-- scryfall-launcher: a card under a magnifying glass, in the Gruvbox theme's colours. -->
+  <!-- spellslinger: a card under a magnifying glass, in the Gruvbox theme's colours. -->
   <rect x="8" y="8" width="240" height="240" rx="52" fill="#282828"/>
   <g transform="rotate(-8 112 124)">
     <rect x="56" y="40" width="112" height="160" rx="12" fill="#3c3836" stroke="#fabd2f" stroke-width="8"/>

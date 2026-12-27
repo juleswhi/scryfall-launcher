@@ -49,8 +49,8 @@ impl DeckRef {
     }
 }
 
-/// $XDG_CONFIG_HOME/scryfall-launcher/settings.json, falling back to
-/// ~/.config/scryfall-launcher/settings.json.
+/// $XDG_CONFIG_HOME/spellslinger/settings.json, falling back to
+/// ~/.config/spellslinger/settings.json.
 fn path() -> Result<PathBuf> {
     let base = match env::var_os("XDG_CONFIG_HOME").filter(|v| !v.is_empty()) {
         Some(dir) => PathBuf::from(dir),
@@ -115,9 +115,29 @@ impl Site {
     }
 }
 
-/// The password saved for `username` on `site`, if any.
+/// The password saved for `username` on `site`, if any. One saved under the
+/// app's old name is moved to the new one.
 pub fn load_password(site: Site, username: &str) -> Option<String> {
-    let out = secret_tool(&["lookup", "service", KEYRING_SERVICE, site.key(), username])
+    if let Some(password) = lookup(KEYRING_SERVICE, site, username) {
+        return Some(password);
+    }
+    let password = lookup(crate::migrate::OLD_NAME, site, username)?;
+    if save_password(site, username, &password).is_ok() {
+        let _ = secret_tool(&[
+            "clear",
+            "service",
+            crate::migrate::OLD_NAME,
+            site.key(),
+            username,
+        ])
+        .stderr(Stdio::null())
+        .status();
+    }
+    Some(password)
+}
+
+fn lookup(service: &str, site: Site, username: &str) -> Option<String> {
+    let out = secret_tool(&["lookup", "service", service, site.key(), username])
         .stderr(Stdio::null())
         .output()
         .ok()?;

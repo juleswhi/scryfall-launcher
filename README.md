@@ -1,6 +1,7 @@
-# scryfall-launcher
+# Spellslinger
 
-A fast, keyboard-driven Magic: The Gathering card search for the Linux desktop.
+A fast, keyboard-driven Magic: The Gathering card search and deck companion
+for the Linux desktop.
 
 Search [Scryfall](https://scryfall.com) as you type, see what
 [EDHREC](https://edhrec.com) says is played with a card and which combos
@@ -82,8 +83,8 @@ to `~/.cargo/bin`) and then adds a desktop entry and icon, so **Scryfall
 Launcher** shows up in your app launcher:
 
 ```sh
-git clone https://github.com/juleswhi/scryfall-launcher.git
-cd scryfall-launcher
+git clone https://github.com/juleswhi/spellslinger.git
+cd spellslinger
 make install
 ```
 
@@ -92,11 +93,11 @@ desktop entry yourself (Cargo can't do that step):
 
 ```sh
 cargo install --path . --locked
-# or: cargo install --git https://github.com/juleswhi/scryfall-launcher --locked
-scryfall-launcher --install-desktop
+# or: cargo install --git https://github.com/juleswhi/spellslinger --locked
+spellslinger --install-desktop
 ```
 
-The desktop entry goes to `~/.local/share/applications/scryfall-launcher.desktop`
+The desktop entry goes to `~/.local/share/applications/spellslinger.desktop`
 and the icon to `~/.local/share/icons/hicolor/scalable/apps/`
 (`$XDG_DATA_HOME` is respected). The entry starts the binary by its full path,
 so it works even if your launcher doesn't have `~/.cargo/bin` on its `PATH`;
@@ -105,12 +106,12 @@ run `--install-desktop` again if you move the binary.
 To build without installing:
 
 ```sh
-cargo build --release        # binary at target/release/scryfall-launcher
+cargo build --release        # binary at target/release/spellslinger
 ```
 
 To update, pull and run `make install` again. To remove everything, run
-`make uninstall` (or `scryfall-launcher --uninstall-desktop`, then
-`cargo uninstall scryfall-launcher`).
+`make uninstall` (or `spellslinger --uninstall-desktop`, then
+`cargo uninstall spellslinger`).
 
 For command-line mode's buy-list keys, link the nsxiv key handler once, from
 the clone:
@@ -125,8 +126,8 @@ ln -s "$PWD/nsxiv/key-handler" ~/.config/nsxiv/exec/key-handler
 ### Search window
 
 ```sh
-scryfall-launcher                    # open the window
-scryfall-launcher --gui 't:dragon'   # open it with a search already run
+spellslinger                    # open the window
+spellslinger --gui 't:dragon'   # open it with a search already run
 ```
 
 The first time it runs, a welcome screen walks you through setting up your
@@ -147,6 +148,16 @@ top; it searches as soon as you pause typing (or press Enter).
   status bar. Enter shows the results (or the error) regardless.
 - The **Decks**, **buy list** (cart) and **Settings** (gear) buttons sit
   beside the search bar.
+- **Tab** puts you in the search bar from anywhere (but a dialog or a card
+  page), and in a deck also switches between searching Scryfall and
+  searching **this deck**. The deck search takes full Scryfall syntax
+  (`t:creature mv<=1`, `o:"draw a card"`, `id:g`) and shows only the deck's
+  cards that match, together with any section filter. Scryfall answers it:
+  the app sends your query limited to the deck's cards by name, split into a
+  few requests for a big deck, so it takes a moment. Terms about printings
+  (`s:`, `a:`) match if any printing of the card does. Each search keeps its
+  own text, and leaving the deck goes back to searching Scryfall. A line
+  above the search bar says which it's searching.
 - **Ctrl+6** switches to the previous view and back (with or without Vim
   mode): from a deck to the search you came from, say, and back to the same
   card in the deck.
@@ -186,6 +197,10 @@ quantities, the card count and total price. Above a deck's cards is a button
 per section (Commander, Creature, Instant, …, Land, and boards like Sideboard)
 with its card count: click one to show only that section, or All for
 everything.
+
+Game changers (cards on the official Commander Game Changers list) have a
+yellow lightning bolt by their name, on their cards and on the card page,
+wherever they appear: searches, decks and the buy list.
 
 Next to the deck's name is its **bracket** (1–5, from the official Commander
 brackets), as Commander Spellbook estimates it from the deck's game changers,
@@ -306,11 +321,11 @@ A query on its own (without `--gui`) opens the results in an image viewer
 instead of the window:
 
 ```sh
-scryfall-launcher 't:dragon c:r'          # search, view in nsxiv
-scryfall-launcher --buy-list              # view the buy list, with prices and total
-scryfall-launcher --decks [username]      # pick one of your public decks
-scryfall-launcher --deck <url-or-id>      # open a specific deck
-scryfall-launcher --list-decks <username> # one deck per line, for launchers
+spellslinger 't:dragon c:r'          # search, view in nsxiv
+spellslinger --buy-list              # view the buy list, with prices and total
+spellslinger --decks [username]      # pick one of your public decks
+spellslinger --deck <url-or-id>      # open a specific deck
+spellslinger --list-decks <username> # one deck per line, for launchers
 ```
 
 - In nsxiv, `Ctrl-x` `b` adds the current card (or every marked card in
@@ -337,15 +352,15 @@ label = "Scryfall search"
 prefix = "scry"
 glyph = "cards"
 freeform = true
-exec = "scryfall-launcher --gui {query}"
+exec = "spellslinger --gui {query}"
 
 # Type "deck" to pick one of your decks in the launcher.
 [shell.launcher.dmenu.entry.decks]
 label = "Archidekt decks"
 prefix = "deck"
 glyph = "cards"
-command = "scryfall-launcher --list-decks YOUR_ARCHIDEKT_USERNAME"
-exec = "scryfall-launcher --deck {selection}"
+command = "spellslinger --list-decks YOUR_ARCHIDEKT_USERNAME"
+exec = "spellslinger --deck {selection}"
 
 # Type "buy" to view the buy list.
 [shell.launcher.dmenu.entry.buylist]
@@ -353,19 +368,24 @@ label = "Buy list"
 prefix = "buy"
 glyph = "cards"
 command = "echo View buy list"
-exec = "scryfall-launcher --buy-list"
+exec = "spellslinger --buy-list"
 ```
 
-Other launchers work the same way: run `scryfall-launcher --gui <query>`.
+Other launchers work the same way: run `spellslinger --gui <query>`.
 
 ## Configuration and data
 
+Spellslinger used to be called scryfall-launcher. On its first run it moves
+the old `scryfall-launcher` config, data and cache folders to the new names,
+and moves saved passwords to its own keyring entries when they're first
+needed. `make install` also removes the old command and launcher entry.
+
 | What | Where |
 | --- | --- |
-| Settings (usernames, theme, search prompt, Vim mode, quick deck) | `~/.config/scryfall-launcher/settings.json` (`$XDG_CONFIG_HOME` is respected) |
+| Settings (usernames, theme, search prompt, Vim mode, quick deck) | `~/.config/spellslinger/settings.json` (`$XDG_CONFIG_HOME` is respected) |
 | Archidekt and Manaleak passwords | your desktop keyring, via `secret-tool` (never written to disk in plain text) |
-| Buy list | `~/.local/share/scryfall-launcher/buy-list.txt` (`$XDG_DATA_HOME` is respected; set `$SCRYFALL_BUY_LIST` to use another file) |
-| Image and exchange-rate cache | `~/.cache/scryfall-launcher` (`$XDG_CACHE_HOME` is respected) |
+| Buy list | `~/.local/share/spellslinger/buy-list.txt` (`$XDG_DATA_HOME` is respected; set `$SCRYFALL_BUY_LIST` to use another file) |
+| Image and exchange-rate cache | `~/.cache/spellslinger` (`$XDG_CACHE_HOME` is respected) |
 | Desktop entry and icon | `~/.local/share/applications/` and `~/.local/share/icons/` (from `--install-desktop`) |
 
 Settings, opened with the gear button (or `gs`):
@@ -401,7 +421,7 @@ the shops' own, in GBP.
 
 Only Scryfall and frankfurter.dev document their APIs, so a change on any other
 site can break the feature that uses it. Requests identify themselves as
-`scryfall-launcher/<version>` and are kept modest: lookups are cached, run a
+`spellslinger/<version>` and are kept modest: lookups are cached, run a
 few at a time, and stop when a site turns them away. Please respect each
 site's terms.
 
