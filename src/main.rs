@@ -227,6 +227,18 @@ struct Card {
     /// On the Commander Game Changers list, which limits it to bracket 3+.
     #[serde(default)]
     game_changer: bool,
+    /// The set's code, e.g. "mh3".
+    #[serde(default)]
+    set: String,
+    /// e.g. "2024-06-14".
+    #[serde(default)]
+    released_at: String,
+    /// The same for every printing of the card.
+    #[serde(default)]
+    oracle_id: Option<String>,
+    /// The API search for every printing of the card.
+    #[serde(default)]
+    prints_search_uri: String,
 }
 
 /// An image to show, plus the name it's displayed under in the viewer.

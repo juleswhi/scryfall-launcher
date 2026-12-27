@@ -63,6 +63,8 @@ fn pressed_keys(ctx: &egui::Context) -> Vec<Key> {
                     egui::Key::K if modifiers.ctrl => keys.push(Key::Ctrl('k')),
                     egui::Key::L if modifiers.ctrl => keys.push(Key::Ctrl('l')),
                     egui::Key::R if modifiers.ctrl => keys.push(Key::Ctrl('r')),
+                    egui::Key::A if modifiers.ctrl => keys.push(Key::Ctrl('a')),
+                    egui::Key::X if modifiers.ctrl => keys.push(Key::Ctrl('x')),
                     _ => {}
                 },
                 Event::Text(text) => keys.extend(text.chars().map(Key::Char)),
@@ -137,6 +139,17 @@ impl App {
         self.message = None;
         if key == Key::Esc && self.view == View::Card && self.vim.mode == Mode::Normal {
             return self.close_card_page();
+        }
+        // On a card page, P shows every printing (there's no text to paste).
+        if key == Key::Char('P')
+            && self.view == View::Card
+            && self.vim.mode == Mode::Normal
+            && self.vim.pending_keys().is_empty()
+        {
+            if let Some(page) = self.pages.last_mut() {
+                page.show_printings();
+            }
+            return;
         }
         let effect = self.vim.key(&mut self.query, key);
         self.apply_effect(ctx, effect);

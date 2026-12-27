@@ -1,11 +1,11 @@
 //! The card page: one card shown large with its details and actions, the
 //! cards EDHREC says are played with it, and its combos from Commander
-//! Spellbook. Opened from any card tile (click, Enter or a hint label);
-//! Esc or Backspace goes back.
+//! Spellbook, and every printing of it. Opened from any card tile (click,
+//! Enter or a hint label); Esc or Backspace goes back.
 
 use super::{
     App, CardAction, CardRef, Entry, EntryKind, Face, Loader, Shared, Target, TileMenu, View,
-    card_tile, empty_list, theme,
+    card_tile, empty_list, printings, theme,
 };
 use crate::vim::CardMove;
 use crate::{
@@ -48,8 +48,14 @@ pub(super) struct CardPage {
     /// How far down the page is scrolled.
     offset: f32,
     /// Whether each section (see `Section`) is unfolded; all start folded.
-    unfolded: [bool; 2],
+    unfolded: [bool; 3],
     task: JoinHandle<()>,
+    /// The printings' tiles, by index into `cards`, once the section has
+    /// been unfolded (their images load then).
+    printing_tiles: Option<Vec<usize>>,
+    printings_task: Option<JoinHandle<()>>,
+    /// Scroll the Printings heading into view next frame (after `P`).
+    scroll_to_printings: bool,
 }
 
 /// The foldable sections below the card.
@@ -57,11 +63,15 @@ pub(super) struct CardPage {
 pub(super) enum Section {
     PlayedWith = 0,
     Combos = 1,
+    Printings = 2,
 }
 
 impl Drop for CardPage {
     fn drop(&mut self) {
         self.task.abort();
+        if let Some(task) = &self.printings_task {
+            task.abort();
+        }
     }
 }
 
@@ -141,6 +151,12 @@ impl CardPage {
         self.scroll_to_cursor = true;
     }
 
+    /// `P`: unfold the printings (or fold them away) and scroll to them.
+    pub(super) fn show_printings(&mut self) {
+        self.toggle(Section::Printings);
+        self.scroll_to_printings = self.unfolded[Section::Printings as usize];
+    }
+
     /// j/k: scroll the page.
     pub(super) fn scroll(&mut self, lines: f32) {
         self.scroll_by += lines * 120.0;
@@ -161,6 +177,8 @@ enum Part<T> {
 struct PageData {
     recs: Part<Recs>,
     combos: Part<ComboList>,
+    /// Every printing, and whether there are more than were fetched.
+    printings: Part<(Vec<Card>, bool)>,
 }
 
 struct Recs {
@@ -312,6 +330,37 @@ async fn load(
 }
 
 impl App {
+    /// Once the Printings section is first unfolded, add the printings'
+    /// tiles and load their images.
+    fn load_printing_images(&mut self, ctx: &egui::Context, card: &Card) {
+        let Some(page) = self.pages.last_mut() else {
+            return;
+        };
+        if !page.unfolded[Section::Printings as usize] || page.printing_tiles.is_some() {
+            return;
+        }
+        let printings = match &page.data.lock().unwrap().printings {
+            Part::Ready((list, _)) => list.clone(),
+            _ => return,
+        };
+        let loader = Loader::new(&self.client, &self.cache, &page.cards, ctx, 0);
+        let indices: Vec<usize> = printings
+            .iter()
+            .map(|p| {
+                let caption = printings::caption(p, card);
+                loader.push(p, |view| view.caption = Some(caption))
+            })
+            .collect();
+        page.printing_tiles = Some(indices.clone());
+        page.printings_task = Some(self.runtime.spawn(async move {
+            let mut loads = JoinSet::new();
+            for (index, printing) in indices.into_iter().zip(&printings) {
+                loader.load_images(&mut loads, index, printing);
+            }
+            loads.join_all().await;
+        }));
+    }
+
     /// Show a card's page. For the card whose page is already showing, open
     /// its actions menu instead.
     pub(super) fn open_card_page(&mut self, ctx: &egui::Context, card: CardRef) {
@@ -334,7 +383,20 @@ impl App {
         let task = self.runtime.spawn(async move {
             let mut loads = JoinSet::new();
             big_loader.load_images(&mut loads, index, &full);
-            load(client, loader, card2, data2).await;
+            let ctx = loader.ctx.clone();
+            let printings = async {
+                let found = printings::fetch(&client, &card2).await;
+                data2.lock().unwrap().printings = match found {
+                    Ok((list, _)) if list.is_empty() => Part::Missing,
+                    Ok(found) => Part::Ready(found),
+                    Err(e) => Part::Failed(format!("couldn't load from Scryfall: {e}")),
+                };
+                ctx.request_repaint();
+            };
+            tokio::join!(
+                load(client.clone(), loader, card2.clone(), data2.clone()),
+                printings
+            );
             loads.join_all().await;
         });
         self.key_menu = None;
@@ -353,8 +415,11 @@ impl App {
             scroll_to_cursor: false,
             scroll_by: 0.0,
             offset: 0.0,
-            unfolded: [false; 2],
+            unfolded: [false; 3],
             task,
+            printing_tiles: None,
+            printings_task: None,
+            scroll_to_printings: false,
         });
     }
 
@@ -445,6 +510,7 @@ impl App {
             return;
         };
 
+        self.load_printing_images(ui.ctx(), &card);
         let page = self.pages.last_mut().unwrap();
         let highlighted = |page: &CardPage, at: Option<usize>| {
             if vim {
@@ -554,7 +620,7 @@ impl App {
                         ui.label(
                             RichText::new(
                                 "Enter: actions · Ctrl-hjkl: cards below · j/k: scroll · \
-                                 ga/gr: quick add/remove · Esc: back",
+                                 P: printings · ga/gr (Ctrl-a/x): quick add/remove · Esc: back",
                             )
                             .weak()
                             .size(12.0),
@@ -563,10 +629,71 @@ impl App {
                 });
             });
 
-            // What's played with it.
             let mut tiles = Vec::new();
-            ui.add_space(24.0);
             let data = page.data.lock().unwrap();
+
+            // Every printing.
+            ui.add_space(24.0);
+            let summary = match &data.printings {
+                Part::Loading => None,
+                Part::Missing => Some("none found".to_owned()),
+                Part::Failed(_) => Some("couldn't load".to_owned()),
+                Part::Ready((list, more)) => {
+                    let more = if *more { "+" } else { "" };
+                    Some(format!("{}{more}", plural(list.len(), "printing")))
+                }
+            };
+            let open = page.unfolded[Section::Printings as usize];
+            let heading_top = ui.cursor().top();
+            section_heading(
+                ui,
+                Section::Printings,
+                open,
+                summary,
+                "Scryfall",
+                &printings::site_url(&card),
+                &mut out,
+            );
+            if page.scroll_to_printings {
+                let rect = Rect::from_x_y_ranges(ui.max_rect().x_range(), heading_top..=ui.cursor().top());
+                ui.scroll_to_rect(rect, Some(Align::TOP));
+                page.scroll_to_printings = false;
+            }
+            match &data.printings {
+                _ if !open => {}
+                Part::Loading => loading(ui, "Asking Scryfall…"),
+                Part::Missing => note(ui, "Scryfall has no printings of this card."),
+                Part::Failed(e) => error(ui, e),
+                Part::Ready((_, more)) => {
+                    ui.label(
+                        RichText::new("Newest first. Click one for its page, to add that printing to a deck or the buy list.")
+                            .weak()
+                            .size(12.0),
+                    );
+                    ui.add_space(4.0);
+                    let columns = ((ui.available_width() + super::GAP) / (TILE_WIDTH + super::GAP))
+                        .floor()
+                        .max(1.0) as usize;
+                    let indices = page.printing_tiles.clone().unwrap_or_default();
+                    for row in indices.chunks(columns) {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = super::GAP;
+                            for &index in row {
+                                draw_tile(
+                                    ui, page, &decks, index, TILE_WIDTH, &mut tiles, &mut out, vim,
+                                );
+                            }
+                        });
+                        ui.add_space(super::GAP);
+                    }
+                    if *more && ui.link("See every printing on Scryfall").clicked() {
+                        out.open_url = Some(printings::site_url(&card));
+                    }
+                }
+            }
+
+            // What's played with it.
+            ui.add_space(24.0);
             let kind = match &data.recs {
                 Part::Ready(recs) => recs.kind,
                 _ if card.can_be_commander() => edhrec::Kind::Commander,
@@ -896,6 +1023,7 @@ fn section_heading(
     let title = match section {
         Section::PlayedWith => "Played with",
         Section::Combos => "Combos",
+        Section::Printings => "Printings",
     };
     ui.horizontal(|ui| {
         let arrow = if open { "▾" } else { "▸" };

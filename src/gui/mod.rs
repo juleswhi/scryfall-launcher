@@ -11,6 +11,7 @@ mod help;
 mod keys;
 mod new_deck;
 mod page;
+mod printings;
 mod shop;
 mod theme;
 mod welcome;
@@ -56,6 +57,9 @@ const BAR_HEIGHT: f32 = 64.0;
 const ICON_SETTINGS: &str = "\u{f013}";
 const ICON_DECKS: &str = "\u{f0638}";
 const ICON_BUY_LIST: &str = "\u{f07a}";
+const ICON_SYNTAX: &str = "\u{f02d}";
+/// Scryfall's guide to its search syntax.
+const SYNTAX_GUIDE: &str = "https://scryfall.com/docs/syntax";
 /// A lightning bolt, by the names of game changers.
 const ICON_GAME_CHANGER: &str = "\u{f0e7}";
 
@@ -1276,6 +1280,15 @@ impl App {
                     self.settings_open = true;
                     self.form_username = self.settings.archidekt_username.clone();
                     self.form_password.clear();
+                }
+                let guide = ui
+                    .add_sized(
+                        [BAR_HEIGHT, BAR_HEIGHT],
+                        egui::Button::new(icon(ICON_SYNTAX, 24.0)),
+                    )
+                    .on_hover_text("Scryfall's search syntax guide");
+                if guide.clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(SYNTAX_GUIDE));
                 }
                 let buy_list = ui
                     .add_sized(

@@ -317,6 +317,9 @@ impl Vim {
                         self.redo_step(text);
                         Effect::None
                     }
+                    // Like Vim's increment and decrement: one copy more or fewer.
+                    'a' => Effect::QuickAdd,
+                    'x' => Effect::QuickRemove,
                     _ => Effect::None,
                 };
             }
@@ -761,6 +764,8 @@ mod tests {
         assert_eq!(vim.key(&mut text, Key::Char('a')), Effect::QuickAdd);
         vim.key(&mut text, Key::Char('g'));
         assert_eq!(vim.key(&mut text, Key::Char('r')), Effect::QuickRemove);
+        assert_eq!(vim.key(&mut text, Key::Ctrl('a')), Effect::QuickAdd);
+        assert_eq!(vim.key(&mut text, Key::Ctrl('x')), Effect::QuickRemove);
         vim.key(&mut text, Key::Char('g'));
         assert_eq!(vim.key(&mut text, Key::Char('m')), Effect::Manaleak);
         vim.key(&mut text, Key::Char('g'));

@@ -146,8 +146,10 @@ top; it searches as soon as you pause typing (or press Enter).
   still writing, like `id:` with no colours yet) leaves the current results in
   place and turns the search bar's border red, with Scryfall's reason in the
   status bar. Enter shows the results (or the error) regardless.
-- The **Decks**, **buy list** (cart) and **Settings** (gear) buttons sit
-  beside the search bar.
+- The **Decks**, **buy list** (cart), **search syntax** (book) and
+  **Settings** (gear) buttons sit beside the search bar. The book opens
+  [Scryfall's syntax guide](https://scryfall.com/docs/syntax), which deck
+  searches use too.
 - **Tab** puts you in the search bar from anywhere (but a dialog or a card
   page), and in a deck also switches between searching Scryfall and
   searching **this deck**. The deck search takes full Scryfall syntax
@@ -170,6 +172,10 @@ Clicking a card (or `Enter` on it in Vim mode) opens its page:
 - **The card**, large (click it to flip a double-faced card), with its rules
   text, set, price, Commander legality and how many EDHREC decks play it, and
   its menu's actions as buttons.
+- **Printings**, from Scryfall: every printing of the card, newest first, each
+  with its set, year and price (up to 350; past that, a link to the rest on
+  Scryfall). Click one for its own page, whose menu adds that exact printing to
+  a deck or the buy list. `P` in Vim mode unfolds them and scrolls there.
 - **Played with**, from EDHREC. For a card that can be a commander (a
   legendary creature, or one that says so), this comes from its commander page:
   high-synergy cards, top cards, high-lift cards and the rest most played
@@ -184,7 +190,7 @@ Clicking a card (or `Enter` on it in Vim mode) opens its page:
   card, with the other pieces, what each produces, what else it needs and the
   steps.
 
-Both sections start folded, with a count of what's inside; click a heading (or
+The sections start folded, with a count of what's inside; click a heading (or
 `q` and its label in Vim mode) to unfold it. Any card on the page opens its own
 page; Esc, Backspace, the Back button or the mouse's back button go back.
 
@@ -232,9 +238,9 @@ a format (Commander, Standard, Pioneer, Modern, Legacy, Vintage, Pauper, Brawl
 or Oathbreaker) and whether it's private, and it's created and opened, empty
 and ready for cards.
 
-The last deck you opened or added to is the **quick deck**: `ga` / `gr` in Vim
-mode add a card to it or remove one, from anywhere. It's remembered between
-runs.
+The last deck you opened or added to is the **quick deck**: `ga` / `gr` (or
+`Ctrl+a` / `Ctrl+x`) in Vim mode add a card to it or remove one, from
+anywhere. It's remembered between runs.
 
 ### Buy list
 
@@ -306,7 +312,7 @@ key; the bar at the bottom shows the mode and any keys typed so far.
 | `[` / `]` | in a deck, the previous / next section filter |
 | `gb` | your buy list |
 | `gm` / `gM` / `gc` | the buy list (or, in a deck, that deck) on Manaleak / on Magic Madhouse / the cheapest of both |
-| `ga` / `gr` | quick add / remove: in a deck, one copy more or fewer; in the buy list, `gr` removes the card; elsewhere, the quick deck |
+| `ga` / `gr`, or `Ctrl+a` / `Ctrl+x` | quick add / remove: in a deck, one copy more or fewer; in the buy list, `gr` removes the card; elsewhere, the quick deck |
 | `Ctrl-6` | switch to the previous view (search, deck list, a deck or the buy list) and back, like Vim's alternate file; the card you had highlighted is highlighted again |
 | `gs` | Settings |
 | `?` | keyboard cheat sheet |
