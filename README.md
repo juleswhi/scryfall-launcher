@@ -147,6 +147,9 @@ top; it searches as soon as you pause typing (or press Enter).
   status bar. Enter shows the results (or the error) regardless.
 - The **Decks**, **buy list** (cart) and **Settings** (gear) buttons sit
   beside the search bar.
+- **Ctrl+6** switches to the previous view and back (with or without Vim
+  mode): from a deck to the search you came from, say, and back to the same
+  card in the deck.
 - Esc closes the window (`:q` in Vim mode).
 
 ### Card page
@@ -235,6 +238,13 @@ all** / **untick all**). The totals and the **Add to cart** button count only
 the ticked ones. **Check again** looks again; otherwise results are kept for as
 long as the app is open.
 
+**In a deck** the same three buttons sit at the top, next to *Open on
+Archidekt*, and price that deck's cards: the section you've picked, if any,
+otherwise the deck itself without its sideboard or maybeboard. Quantities
+count (4× Lightning Bolt puts 4 copies in the cart, and the totals are per
+copy), and basic lands start unticked. Once a shop window has checked a deck,
+its cards carry the ML/MM badges too.
+
 How the carts are filled:
 
 - **Magic Madhouse** needs no login: the button opens one browser tab per
@@ -266,8 +276,9 @@ key; the bar at the bottom shows the mode and any keys typed so far.
 | `gd` | your decks (`j`/`k` to move, `Enter` to open); `Backspace` goes back |
 | `[` / `]` | in a deck, the previous / next section filter |
 | `gb` | your buy list |
-| `gm` / `gM` / `gc` | the buy list on Manaleak / on Magic Madhouse / the cheapest of both |
+| `gm` / `gM` / `gc` | the buy list (or, in a deck, that deck) on Manaleak / on Magic Madhouse / the cheapest of both |
 | `ga` / `gr` | quick add / remove: in a deck, one copy more or fewer; in the buy list, `gr` removes the card; elsewhere, the quick deck |
+| `Ctrl-6` | switch to the previous view (search, deck list, a deck or the buy list) and back, like Vim's alternate file; the card you had highlighted is highlighted again |
 | `gs` | Settings |
 | `?` | keyboard cheat sheet |
 | `:q` | quit |

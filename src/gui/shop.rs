@@ -1,10 +1,10 @@
 //! The shop windows: what Manaleak or Magic Madhouse has of each card on the
-//! buy list, with links to them, and a button that puts the ones in stock in
-//! the cart (see `crate::manaleak` and `crate::madhouse` for how). Also the
-//! stock cache behind them and the buy list's ML/MM badges, and the Manaleak
-//! part of Settings.
+//! buy list or in a deck, with links to them, and a button that puts the ones
+//! in stock in the cart (see `crate::manaleak` and `crate::madhouse` for how).
+//! Also the stock cache behind them and the cards' ML/MM badges, and the
+//! Manaleak part of Settings.
 
-use super::{App, hint, section_title, theme};
+use super::{App, View, hint, section_title, theme};
 use crate::{
     Card, madhouse,
     manaleak::Shop,
@@ -22,8 +22,11 @@ use tokio::{sync::Semaphore, task::JoinHandle};
 /// One lookup: None while looking.
 type Lookup = Option<Result<Check, String>>;
 
-/// The buy list, once read.
+/// The cards to buy (the buy list, once read, or a deck's).
 type BuyList = Arc<Mutex<Option<Result<Vec<Arc<Card>>, String>>>>;
+
+/// A line for a cart: the card's name, the shop, its copy and how many.
+type CartLine = (String, Store, Offer, u32);
 
 /// What each shop has of each card looked up this run, by Scryfall id.
 pub(super) struct Stock {
@@ -86,8 +89,13 @@ fn describe(offer: &Offer) -> String {
 pub(super) struct ShopWindow {
     /// The shop it's about; None for the cheapest of both.
     store: Option<Store>,
-    /// The buy list, once read.
+    /// What's being bought: "Buy list" or the deck's name.
+    title: String,
+    /// The cards, once read.
     cards: BuyList,
+    /// How many copies of each card (by Scryfall id) are wanted, where more
+    /// than one (a deck's 4x).
+    copies: HashMap<String, u32>,
     sending: Arc<Mutex<Sending>>,
     tasks: Vec<JoinHandle<()>>,
     /// Cards (by Scryfall id) unticked: left out of the cart.
@@ -174,8 +182,22 @@ impl App {
     }
 
     /// Open a shop's window (or, for None, the cheapest-of-both window) for
-    /// the buy list.
+    /// the deck in view (its section, if filtered), or otherwise the buy list.
     pub(super) fn open_shop(&mut self, ctx: &egui::Context, store: Option<Store>) {
+        if let View::Deck { name, .. } = self.results_view().clone() {
+            let lines = self.deck_lines();
+            let (cards, copies, skipped) = wanted(lines);
+            self.shop = Some(ShopWindow {
+                store,
+                title: name,
+                cards: Arc::new(Mutex::new(Some(Ok(cards)))),
+                copies,
+                sending: Arc::default(),
+                tasks: Vec::new(),
+                skipped,
+            });
+            return;
+        }
         let cards: BuyList = Arc::default();
         let (client, cards2, ctx2) = (self.client.clone(), cards.clone(), ctx.clone());
         let task = self.runtime.spawn(async move {
@@ -188,7 +210,9 @@ impl App {
         });
         self.shop = Some(ShopWindow {
             store,
+            title: "Buy list".to_owned(),
             cards,
+            copies: HashMap::new(),
             sending: Arc::default(),
             tasks: vec![task],
             skipped: HashSet::new(),
@@ -197,7 +221,7 @@ impl App {
 
     /// Put offers in their shops' carts: Manaleak's first (logged in), then
     /// Magic Madhouse's (browser tabs).
-    fn send_to_cart(&mut self, ctx: &egui::Context, offers: Vec<(String, Store, Offer)>) {
+    fn send_to_cart(&mut self, ctx: &egui::Context, offers: Vec<CartLine>) {
         let email = self.settings.manaleak_email.clone();
         let Some(window) = &mut self.shop else {
             return;
@@ -206,11 +230,11 @@ impl App {
         let total = offers.len();
         *sending.lock().unwrap() = Sending::Busy { done: 0, total };
         let task = self.runtime.spawn(async move {
-            let of = |store: Store| -> Vec<(String, Offer)> {
+            let of = |store: Store| -> Vec<(String, Offer, u32)> {
                 offers
                     .iter()
-                    .filter(|(_, s, _)| *s == store)
-                    .map(|(name, _, offer)| (name.clone(), offer.clone()))
+                    .filter(|(_, s, _, _)| *s == store)
+                    .map(|(name, _, offer, n)| (name.clone(), offer.clone(), *n))
                     .collect()
             };
             let (manaleak, madhouse) = (of(Store::Manaleak), of(Store::MagicMadhouse));
@@ -260,6 +284,8 @@ impl App {
             self.check_stock(ctx, cards);
         }
         let reading = cards.is_none();
+        let (title, copies) = (window.title.clone(), window.copies.clone());
+        let wanted = |card: &Card| copies.get(&card.id).copied().unwrap_or(1);
         let sending = window.sending.clone();
         let mut skipped = window.skipped.clone();
         let can_send = match store {
@@ -275,7 +301,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(860.0);
                 ui.label(
-                    RichText::new(format!("Buy list on {}", store.name()))
+                    RichText::new(format!("{title} on {}", store.name()))
                         .size(22.0)
                         .color(theme::accent()),
                 );
@@ -293,7 +319,7 @@ impl App {
                         None
                     }
                     Some(Ok(cards)) if cards.is_empty() => {
-                        ui.label(RichText::new("The buy list is empty.").weak());
+                        ui.label(RichText::new(empty_note(&title)).weak());
                         None
                     }
                     Some(Ok(cards)) => Some(cards),
@@ -318,8 +344,9 @@ impl App {
                                 .show(ui, |ui| {
                                     for (card, lookup) in &lookups {
                                         let offered = matches!(lookup, Some(Ok(Check::Offer(_))));
-                                        name_cell(ui, card, offered, &mut skipped);
-                                        shop_row(ui, store, card, lookup, &mut open);
+                                        let n = wanted(card);
+                                        name_cell(ui, card, n, offered, &mut skipped);
+                                        shop_row(ui, store, card, n, lookup, &mut open);
                                         ui.end_row();
                                     }
                                 });
@@ -334,14 +361,16 @@ impl App {
                     })
                     .collect();
                 // Only the ticked ones go in the cart.
-                let offers: Vec<(String, Offer)> = in_stock
+                let offers: Vec<(String, Offer, u32)> = in_stock
                     .iter()
                     .filter(|(card, _)| !skipped.contains(&card.id))
-                    .map(|(card, offer)| (card.front_name().to_owned(), (*offer).clone()))
+                    .map(|(card, offer)| {
+                        (card.front_name().to_owned(), (*offer).clone(), wanted(card))
+                    })
                     .collect();
                 let checking = reading || lookups.iter().any(|(_, l)| l.is_none());
                 if !lookups.is_empty() {
-                    let total: f64 = offers.iter().map(|(_, o)| o.price).sum();
+                    let total: f64 = offers.iter().map(|(_, o, n)| o.price * f64::from(*n)).sum();
                     let mut summary = format!("{} of {} in stock", in_stock.len(), lookups.len());
                     if offers.len() < in_stock.len() {
                         summary.push_str(&format!(" · {} ticked", offers.len()));
@@ -392,7 +421,8 @@ impl App {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let idle = matches!(*sending, Sending::Idle | Sending::Failed(_));
-                    let label = format!("Add {} to my {} cart", offers.len(), store.name());
+                    let count: u32 = offers.iter().map(|(_, _, n)| n).sum();
+                    let label = format!("Add {count} to my {} cart", store.name());
                     let button = ui.add_enabled(
                         can_send && idle && !checking && !offers.is_empty(),
                         egui::Button::new(label),
@@ -435,7 +465,7 @@ impl App {
         if let Some(offers) = send {
             let offers = offers
                 .into_iter()
-                .map(|(name, offer)| (name, store, offer))
+                .map(|(name, offer, n)| (name, store, offer, n))
                 .collect();
             self.send_to_cart(ctx, offers);
         }
@@ -452,6 +482,8 @@ impl App {
             self.check_stock(ctx, cards);
         }
         let reading = cards.is_none();
+        let (title, copies) = (window.title.clone(), window.copies.clone());
+        let wanted = |card: &Card| copies.get(&card.id).copied().unwrap_or(1);
         let sending = window.sending.clone();
         let mut skipped = window.skipped.clone();
         let manaleak_ready = !self.settings.manaleak_email.is_empty() && self.manaleak_saved;
@@ -464,7 +496,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_width(900.0);
                 ui.label(
-                    RichText::new("Buy list: cheapest of Manaleak and Magic Madhouse")
+                    RichText::new(format!("{title}: cheapest of Manaleak and Magic Madhouse"))
                         .size(22.0)
                         .color(theme::accent()),
                 );
@@ -482,7 +514,7 @@ impl App {
                         None
                     }
                     Some(Ok(cards)) if cards.is_empty() => {
-                        ui.label(RichText::new("The buy list is empty.").weak());
+                        ui.label(RichText::new(empty_note(&title)).weak());
                         None
                     }
                     Some(Ok(cards)) => Some(cards),
@@ -516,8 +548,9 @@ impl App {
                                 .striped(true)
                                 .show(ui, |ui| {
                                     for ((card, lookups), pick) in rows.iter().zip(&picks) {
-                                        name_cell(ui, card, pick.is_some(), &mut skipped);
-                                        cheapest_row(ui, lookups, pick, &mut open);
+                                        let n = wanted(card);
+                                        name_cell(ui, card, n, pick.is_some(), &mut skipped);
+                                        cheapest_row(ui, lookups, pick, n, &mut open);
                                         ui.end_row();
                                     }
                                 });
@@ -525,27 +558,29 @@ impl App {
                 }
                 ui.add_space(10.0);
                 let picked = picks.iter().filter(|p| p.is_some()).count();
-                let chosen: Vec<(String, Store, Offer)> = rows
+                let chosen: Vec<CartLine> = rows
                     .iter()
                     .zip(&picks)
                     .filter(|((card, _), _)| !skipped.contains(&card.id))
                     .filter_map(|((card, _), pick)| {
-                        pick.as_ref()
-                            .map(|(store, offer)| (card.front_name().to_owned(), *store, offer.clone()))
+                        pick.as_ref().map(|(store, offer)| {
+                            (card.front_name().to_owned(), *store, offer.clone(), wanted(card))
+                        })
                     })
                     .collect();
-                let at = |store: Store| chosen.iter().filter(move |(_, s, _)| *s == store);
+                let at = |store: Store| chosen.iter().filter(move |(_, s, _, _)| *s == store);
+                let cost = |(_, _, o, n): &CartLine| o.price * f64::from(*n);
                 let at_manaleak = at(Store::Manaleak).count();
                 if !rows.is_empty() {
                     let mut parts = Vec::new();
                     for store in Store::ALL {
                         let n = at(store).count();
                         if n > 0 {
-                            let total: f64 = at(store).map(|(_, _, o)| o.price).sum();
+                            let total: f64 = at(store).map(cost).sum();
                             parts.push(format!("{} {} {}", store.badge(), plural(n, "card"), pounds(total)));
                         }
                     }
-                    let total: f64 = chosen.iter().map(|(_, _, o)| o.price).sum();
+                    let total: f64 = chosen.iter().map(cost).sum();
                     parts.push(format!("total {}", pounds(total)));
                     let missing = rows.len() - picked;
                     if missing > 0 && !checking {
@@ -632,7 +667,8 @@ impl App {
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
                     let idle = matches!(*sending, Sending::Idle | Sending::Failed(_));
-                    let label = format!("Add the cheapest {} to my carts", chosen.len());
+                    let count: u32 = chosen.iter().map(|(_, _, _, n)| n).sum();
+                    let label = format!("Add the cheapest {count} to my carts");
                     let button = ui.add_enabled(
                         idle && !checking && !blocked && !chosen.is_empty(),
                         egui::Button::new(label),
@@ -795,7 +831,7 @@ impl App {
 /// line saying what was done, and what couldn't be added.
 async fn fill_manaleak_cart(
     email: &str,
-    offers: &[(String, Offer)],
+    offers: &[(String, Offer, u32)],
     progress: impl Fn(usize),
 ) -> crate::Result<(String, Vec<String>)> {
     if email.is_empty() {
@@ -809,14 +845,15 @@ async fn fill_manaleak_cart(
     let shop = Shop::new()?;
     shop.log_in(email, &password).await?;
     let mut failures = Vec::new();
-    for (i, (name, offer)) in offers.iter().enumerate() {
-        if let Err(e) = shop.add(name, offer).await {
-            failures.push(e.to_string());
+    let mut added = 0;
+    for (i, (name, offer, copies)) in offers.iter().enumerate() {
+        match shop.add(name, offer, *copies).await {
+            Ok(()) => added += *copies as usize,
+            Err(e) => failures.push(e.to_string()),
         }
         progress(i + 1);
     }
     let cart = shop.save().await?;
-    let added = offers.len() - failures.len();
     Ok((
         format!(
             "Manaleak: added {} to your cart (now {cart}). Log in on manaleak.com to see them.",
@@ -829,22 +866,22 @@ async fn fill_manaleak_cart(
 /// Open each offer's add-to-cart link in the browser, a moment apart so the
 /// first can set up the cart the rest join. Returns a line saying so.
 async fn open_madhouse_links(
-    offers: &[(String, Offer)],
+    offers: &[(String, Offer, u32)],
     progress: impl Fn(usize),
     ctx: &egui::Context,
 ) -> String {
     let mut added = 0;
-    for (i, (_, offer)) in offers.iter().enumerate() {
+    for (i, (_, offer, copies)) in offers.iter().enumerate() {
         if let Item::MagicMadhouse { sku } = &offer.item {
-            ctx.open_url(egui::OpenUrl::new_tab(madhouse::add_url(sku)));
-            added += 1;
+            ctx.open_url(egui::OpenUrl::new_tab(madhouse::add_url(sku, *copies)));
+            added += *copies as usize;
         }
         progress(i + 1);
         let pause = if i == 0 { 3000 } else { 1200 };
         tokio::time::sleep(Duration::from_millis(pause)).await;
     }
     format!(
-        "Magic Madhouse: opened {} in your browser, each adding it to the cart.",
+        "Magic Madhouse: opened links for {} in your browser, each adding to the cart.",
         plural(added, "card")
     )
 }
@@ -903,8 +940,19 @@ pub(super) fn badge(ui: &mut egui::Ui, text: &str) -> egui::Response {
 
 /// A row's first cell: the card's name, with a tick box (ticked unless the
 /// card's in `skipped`) when there's a copy to put in the cart.
-fn name_cell(ui: &mut egui::Ui, card: &Card, offered: bool, skipped: &mut HashSet<String>) {
-    let name = RichText::new(card.front_name()).strong();
+fn name_cell(
+    ui: &mut egui::Ui,
+    card: &Card,
+    copies: u32,
+    offered: bool,
+    skipped: &mut HashSet<String>,
+) {
+    let name = if copies > 1 {
+        format!("{copies}× {}", card.front_name())
+    } else {
+        card.front_name().to_owned()
+    };
+    let name = RichText::new(name).strong();
     if offered {
         let mut ticked = !skipped.contains(&card.id);
         if ui
@@ -951,6 +999,7 @@ fn cheapest_row(
     ui: &mut egui::Ui,
     lookups: &[Lookup; 2],
     pick: &Option<(Store, Offer)>,
+    copies: u32,
     open: &mut Option<String>,
 ) {
     match pick {
@@ -967,7 +1016,7 @@ fn cheapest_row(
                 }
                 ui.label(what.join(" · "));
             });
-            ui.label(RichText::new(pounds(offer.price)).color(theme::accent()));
+            ui.label(RichText::new(price(offer.price, copies)).color(theme::accent()));
             // The other shop, for comparison.
             let other = Store::ALL
                 .iter()
@@ -1017,12 +1066,56 @@ fn pounds(amount: f64) -> String {
     format!("£{amount:.2}")
 }
 
+/// A copy's price, and the total for more than one: "£0.20", "4 × £0.20 = £0.80".
+fn price(each: f64, copies: u32) -> String {
+    if copies > 1 {
+        format!(
+            "{copies} × {} = {}",
+            pounds(each),
+            pounds(each * f64::from(copies))
+        )
+    } else {
+        pounds(each)
+    }
+}
+
+/// What a shop window says when there's nothing to buy.
+fn empty_note(title: &str) -> String {
+    if title == "Buy list" {
+        "The buy list is empty.".to_owned()
+    } else {
+        format!("{title} has no cards to buy here.")
+    }
+}
+
+/// A deck's cards to buy, from its (card, quantity) lines: each card once,
+/// how many copies of each where more than one, and the basic lands, which
+/// start unticked.
+fn wanted(lines: Vec<(Arc<Card>, u32)>) -> (Vec<Arc<Card>>, HashMap<String, u32>, HashSet<String>) {
+    let mut cards: Vec<Arc<Card>> = Vec::new();
+    let mut copies: HashMap<String, u32> = HashMap::new();
+    let mut basics = HashSet::new();
+    for (card, n) in lines {
+        let total = copies.entry(card.id.clone()).or_insert(0);
+        if *total == 0 {
+            if card.type_line.starts_with("Basic ") {
+                basics.insert(card.id.clone());
+            }
+            cards.push(card);
+        }
+        *total += n.max(1);
+    }
+    copies.retain(|_, n| *n > 1);
+    (cards, copies, basics)
+}
+
 /// The rest of a card's row (after `name_cell`): what the shop has, the
 /// price and a link.
 fn shop_row(
     ui: &mut egui::Ui,
     store: Store,
     card: &Card,
+    copies: u32,
     lookup: &Lookup,
     open: &mut Option<String>,
 ) {
@@ -1066,7 +1159,7 @@ fn shop_row(
                 what.push(offer.condition.clone());
             }
             ui.label(what.join(" · "));
-            ui.label(RichText::new(pounds(offer.price)).color(theme::accent()));
+            ui.label(RichText::new(price(offer.price, copies)).color(theme::accent()));
             link(ui, "open ↗", offer.url.clone());
         }
     }
@@ -1089,6 +1182,32 @@ mod tests {
 
     fn store(lookups: [Lookup; 2]) -> Option<Store> {
         cheapest(&lookups).map(|(store, _)| store)
+    }
+
+    #[test]
+    fn deck_cards_to_buy() {
+        let card = |id: &str, type_line: &str| -> Arc<Card> {
+            Arc::new(
+                serde_json::from_value(
+                    serde_json::json!({"id": id, "name": id, "type_line": type_line}),
+                )
+                .unwrap(),
+            )
+        };
+        let (cards, copies, skipped) = wanted(vec![
+            (card("bolt", "Instant"), 4),
+            (card("ring", "Artifact"), 1),
+            (card("island", "Basic Land — Island"), 30),
+            (card("bolt", "Instant"), 1),
+        ]);
+        let ids: Vec<&str> = cards.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["bolt", "ring", "island"]);
+        assert_eq!(copies.get("bolt"), Some(&5));
+        assert_eq!(copies.get("ring"), None);
+        assert_eq!(copies.get("island"), Some(&30));
+        assert_eq!(skipped, HashSet::from(["island".to_owned()]));
+        assert_eq!(price(0.2, 4), "4 × £0.20 = £0.80");
+        assert_eq!(price(0.2, 1), "£0.20");
     }
 
     #[test]

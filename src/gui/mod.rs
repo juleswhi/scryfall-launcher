@@ -4,6 +4,7 @@
 //! from Settings. With vim mode on (Settings), it's driven from the keyboard:
 //! see `keys`.
 
+mod alternate;
 mod help;
 mod keys;
 mod new_deck;
@@ -415,6 +416,11 @@ struct App {
     place_insert_cursor: bool,
     search_id: egui::Id,
     toasts: Toasts,
+    /// The current place and the one before it, for Ctrl+6.
+    place: Option<alternate::Place>,
+    alternate: Option<alternate::Place>,
+    /// A card to highlight once the list has loaded that far (after Ctrl+6).
+    pending_cursor: Option<usize>,
     /// The first-run welcome, shown until it's finished or skipped.
     welcome: bool,
     /// The New deck dialog, while open.
@@ -509,6 +515,9 @@ pub fn run(runtime: Handle, query: String) -> Result<()> {
                 new_deck: None,
                 deck_changed: Arc::default(),
                 welcome: first_run,
+                place: None,
+                alternate: None,
+                pending_cursor: None,
                 help_open: false,
                 query_seen: String::new(),
                 query_changed_at: None,
@@ -712,6 +721,7 @@ impl App {
 
     /// Highlight the first card and scroll to the top.
     fn show_from_top(&mut self) {
+        self.pending_cursor = None;
         self.card_cursor = 0;
         self.grid_offset = 0.0;
         self.scroll_to_cursor = true;
@@ -779,34 +789,52 @@ impl App {
                     RichText::new(format!("{count} {cards} · {}", format_total(total))).weak(),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let button = ui
-                        .button(RichText::new("£  Cheapest").size(16.0))
-                        .on_hover_text(
-                            "Each card from whichever shop has it cheapest, into that shop's cart",
-                        );
-                    if button.clicked() {
-                        self.open_shop(ui.ctx(), None);
-                    }
-                    self.targets.push((Target::Shop(None), button.rect));
-                    for store in Store::ALL.into_iter().rev() {
-                        let button = ui
-                            .button(
-                                RichText::new(format!("{}  {}", store.badge(), store.name()))
-                                    .size(16.0),
-                            )
-                            .on_hover_text(format!(
-                                "What {} has in stock, and adding it to your cart",
-                                store.name()
-                            ));
-                        if button.clicked() {
-                            self.open_shop(ui.ctx(), Some(store));
-                        }
-                        self.targets.push((Target::Shop(Some(store)), button.rect));
-                    }
+                    self.shop_buttons(ui);
                 });
             }
         });
         ui.add_space(8.0);
+    }
+
+    /// The £ Cheapest, MM and ML buttons, right to left, for the buy list or
+    /// the deck in view.
+    fn shop_buttons(&mut self, ui: &mut egui::Ui) {
+        let button = ui
+            .button(RichText::new("£  Cheapest").size(16.0))
+            .on_hover_text("Each card from whichever shop has it cheapest, into that shop's cart");
+        if button.clicked() {
+            self.open_shop(ui.ctx(), None);
+        }
+        self.targets.push((Target::Shop(None), button.rect));
+        for store in Store::ALL.into_iter().rev() {
+            let button = ui
+                .button(RichText::new(format!("{}  {}", store.badge(), store.name())).size(16.0))
+                .on_hover_text(format!(
+                    "What {} has in stock, and adding it to your cart",
+                    store.name()
+                ));
+            if button.clicked() {
+                self.open_shop(ui.ctx(), Some(store));
+            }
+            self.targets.push((Target::Shop(Some(store)), button.rect));
+        }
+    }
+
+    /// The deck's cards with how many of each, to buy: those shown if a
+    /// section is picked, otherwise the deck itself (no sideboard or
+    /// maybeboard).
+    pub(super) fn deck_lines(&self) -> Vec<(Arc<Card>, u32)> {
+        let filtered = self.deck_filter.is_some();
+        let shown = self.shown();
+        let results = self.results.lock().unwrap();
+        shown
+            .iter()
+            .filter_map(|&i| results.cards.get(i))
+            .filter_map(|c| {
+                let deck = c.deck.as_ref()?;
+                (filtered || deck.counts).then(|| (c.card.clone(), deck.quantity))
+            })
+            .collect()
     }
 
     /// Reload the deck in view if its sections changed (a card moved in or
@@ -1506,6 +1534,10 @@ impl App {
                         "https://archidekt.com/decks/{id}"
                     )));
                 }
+                if count > 0 {
+                    ui.add_space(12.0);
+                    self.shop_buttons(ui);
+                }
             });
         });
         ui.add_space(8.0);
@@ -1561,6 +1593,7 @@ impl App {
         let shown = self.shown();
         let results = self.results.clone();
         let mut results = results.lock().unwrap();
+        self.restore_cursor(shown.len(), matches!(results.status, Status::Loading));
         if shown.is_empty() {
             let message = match &results.status {
                 Status::Idle => return,
@@ -1660,7 +1693,9 @@ impl App {
                             commanders,
                             in_buy_list,
                         };
-                        let badges = if in_buy_list {
+                        // Badges once the shops have been checked (in a deck,
+                        // by opening a shop window).
+                        let badges = if in_buy_list || current_deck.is_some() {
                             self.stock.badges(&card.card)
                         } else {
                             Vec::new()
@@ -2335,6 +2370,16 @@ impl eframe::App for App {
         }
         if ctx.input(|i| i.key_pressed(egui::Key::F1)) {
             self.help_open = !self.help_open;
+        }
+        self.track_place();
+        if !self.welcome
+            && !self.settings_open
+            && !self.help_open
+            && self.new_deck.is_none()
+            && self.shop.is_none()
+            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::CTRL, egui::Key::Num6))
+        {
+            self.switch_to_alternate(&ctx);
         }
         if self.settings.vim_mode {
             self.vim_input(&ctx);

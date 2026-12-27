@@ -37,8 +37,8 @@ pub fn cart_url() -> String {
     format!("{SHOP}/cart.php")
 }
 
-/// Opening this in a browser adds a copy to that browser's cart.
-pub fn add_url(sku: &str) -> String {
+/// Opening this in a browser adds `copies` to that browser's cart.
+pub fn add_url(sku: &str, copies: u32) -> String {
     let sku: String = sku
         .bytes()
         .map(|b| match b {
@@ -46,7 +46,7 @@ pub fn add_url(sku: &str) -> String {
             _ => format!("%{b:02X}"),
         })
         .collect();
-    format!("{SHOP}/cart.php?action=add&sku={sku}&qty=1")
+    format!("{SHOP}/cart.php?action=add&sku={sku}&qty={}", copies.max(1))
 }
 
 #[derive(Debug, Deserialize)]
@@ -333,8 +333,12 @@ mod tests {
     #[test]
     fn urls() {
         assert_eq!(
-            add_url("EC19-3237C"),
+            add_url("EC19-3237C", 1),
             "https://magicmadhouse.co.uk/cart.php?action=add&sku=EC19-3237C&qty=1"
+        );
+        assert_eq!(
+            add_url("EC19-3237C", 4),
+            "https://magicmadhouse.co.uk/cart.php?action=add&sku=EC19-3237C&qty=4"
         );
         assert_eq!(
             search_url("Lim-Dûl's Vault"),

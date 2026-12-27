@@ -36,13 +36,14 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("[ ]", "in a deck: previous / next section filter"),
             ("gb", "your buy list"),
+            ("Ctrl-6", "back to the previous view, and again to return"),
             (
                 "gm  gM",
-                "the buy list on Manaleak / Magic Madhouse (and add it to your cart)",
+                "the buy list (or the deck in view) on Manaleak / Magic Madhouse, into your cart",
             ),
             (
                 "gc",
-                "the buy list's cheapest copies from either shop, into their carts",
+                "the cheapest copies from either shop, into their carts (buy list or deck)",
             ),
             ("gs", "Settings"),
             ("Backspace", "back to the search results"),

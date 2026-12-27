@@ -185,14 +185,14 @@ impl Shop {
         Ok(())
     }
 
-    /// Add a copy of the card `name` to this session's cart.
-    pub async fn add(&self, name: &str, offer: &Offer) -> Result<()> {
+    /// Add copies of the card `name` to this session's cart.
+    pub async fn add(&self, name: &str, offer: &Offer, copies: u32) -> Result<()> {
         let Item::Manaleak { product_id, option } = &offer.item else {
             return Err("not a Manaleak product".into());
         };
         let mut form = vec![
             ("product_id".to_owned(), product_id.to_string()),
-            ("quantity".to_owned(), "1".to_owned()),
+            ("quantity".to_owned(), copies.max(1).to_string()),
         ];
         if let Some((option, value)) = option {
             form.push((format!("option[{option}]"), value.to_string()));
